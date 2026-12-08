@@ -69,7 +69,9 @@ public static class AntigravityUsageParser
                 if (resetText is not null &&
                     DateTimeOffset.TryParse(resetText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
                 {
-                    resetsAt = parsed;
+                    // agy reports the Unix epoch for a window that has not started yet (nothing used in it).
+                    resetsAt = parsed > DateTimeOffset.UnixEpoch ? parsed : null;
+                    resetText = null;
                 }
 
                 windows.Add(new UsageWindow(groupName, label, used, resetsAt, resetsAt is null ? resetText : null));

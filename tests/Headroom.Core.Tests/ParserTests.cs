@@ -36,6 +36,21 @@ public class AntigravityUsageParserTests
     }
 
     [Fact]
+    public void EpochResetMeansNoReset()
+    {
+        const string report = """
+            {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+              {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}
+            """;
+
+        var window = Assert.Single(AntigravityUsageParser.Parse(report, DateTimeOffset.UnixEpoch).Windows);
+
+        Assert.Null(window.ResetsAt);
+        Assert.Null(window.ResetDescription);
+    }
+
+    [Fact]
     public void FailedStatusIsReported()
     {
         var ex = Assert.Throws<UsageProviderException>(() =>
