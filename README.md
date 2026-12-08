@@ -50,10 +50,11 @@ dotnet build src/Headroom -p:Platform=x64
 dotnet test tests/Headroom.Core.Tests
 ```
 
-The default build is unpackaged and bundles the Windows App SDK. The Microsoft Store package (x64 and ARM64) is built with Visual Studio's MSBuild:
+The default build is unpackaged and bundles the Windows App SDK. The Microsoft Store package (x64 and ARM64) is compiled with Native AOT, which also needs the Visual Studio Build Tools with the C++ workload (MSVC and a Windows SDK). The .NET SDK's MSBuild builds it; vswhere must be on `PATH` so Native AOT can find the MSVC linker. Symbol packages need `mspdbcmf.exe`, which only ships with Visual Studio's .NET workload, so they are turned off:
 
 ```powershell
-msbuild src/Headroom -restore -p:Configuration=Release -p:Platform=x64 -p:Packaged=true -p:GenerateAppxPackageOnBuild=true -p:UapAppxPackageBuildMode=StoreUpload -p:AppxBundle=Always "-p:AppxBundlePlatforms=x64|ARM64" -p:AppxPackageDir=$PWD\artifacts\AppPackages\
+$env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
+dotnet msbuild src/Headroom -restore -p:Configuration=Release -p:Platform=x64 -p:Packaged=true -p:GenerateAppxPackageOnBuild=true -p:UapAppxPackageBuildMode=StoreUpload -p:AppxBundle=Always "-p:AppxBundlePlatforms=x64|ARM64" -p:AppxSymbolPackageEnabled=false -p:AppxPackageDir=$PWD\artifacts\AppPackages\
 ```
 
 ## Project layout
