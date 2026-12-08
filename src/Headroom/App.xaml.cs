@@ -55,11 +55,10 @@ public partial class App : Application
         _monitor = new UsageMonitor((IUsageProvider[])[new AntigravityUsageProvider(), new ClaudeUsageProvider(), new CodexUsageProvider(), new GrokUsageProvider()]);
         _viewModel = new MainViewModel(_monitor, DispatcherQueue.GetForCurrentThread());
         ApplySettings();
-        _flyout = new FlyoutWindow(_viewModel);
 
         _tray = new TrayIcon();
-        _tray.Invoked += (_, _) => _flyout.Toggle(_tray.GetIconRect());
-        _tray.ShowRequested += (_, _) => _flyout.ShowAt(_tray.GetIconRect());
+        _tray.Invoked += (_, _) => GetFlyout().Toggle(_tray.GetIconRect());
+        _tray.ShowRequested += (_, _) => GetFlyout().ShowAt(_tray.GetIconRect());
         _tray.ContextMenuRequested += (_, anchor) => ShowContextMenu(anchor);
         _tray.AppearanceChanged += (_, _) => UpdateTray();
         _viewModel.Changed += (_, _) => UpdateTray();
@@ -74,9 +73,20 @@ public partial class App : Application
         // A launch by the user shows the panel right away; a startup launch stays in the tray.
         if (!AutoStart.IsStartupLaunch())
         {
-            DispatcherQueue.GetForCurrentThread().TryEnqueue(DispatcherQueuePriority.Low, () => _flyout.ShowAt(_tray.GetIconRect()));
+            DispatcherQueue.GetForCurrentThread().TryEnqueue(DispatcherQueuePriority.Low, () => GetFlyout().ShowAt(_tray.GetIconRect()));
         }
     }
+
+    /// <summary>
+    /// Creates the flyout on first use: a startup launch that stays in the tray never loads its
+    /// visual tree. Once created it is hidden, not closed.
+    /// </summary>
+    // TODO: Close the flyout when it is dismissed, and recreate it on the next open, once WinUI
+    // releases a closed window's memory. Measured with Windows App SDK 2.6.4: closing the window
+    // returns none of the ~57 MB the first show allocates, and each close/recreate cycle leaks
+    // another ~2.5 MB of native memory (forcing a GC or removing the acrylic backdrop doesn't help),
+    // so for now hiding is cheaper. See https://github.com/microsoft/microsoft-ui-xaml/issues/9063.
+    private FlyoutWindow GetFlyout() => _flyout ??= new FlyoutWindow(_viewModel!);
 
     private static void SignalRunningInstance()
     {
@@ -165,7 +175,7 @@ public partial class App : Application
         switch (command)
         {
             case MenuOpen:
-                _flyout?.ShowAt(_tray.GetIconRect());
+                GetFlyout().ShowAt(_tray.GetIconRect());
                 break;
             case MenuRefresh:
                 _ = _viewModel?.RefreshAsync(manual: true);
