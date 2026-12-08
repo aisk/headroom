@@ -21,6 +21,9 @@
     <!-- Trim-safe WinRT interop: CsWinRT generates the marshaling code for objects passed to XAML (view
          models must be partial) and warns about anything it cannot handle. -->
     <IsAotCompatible>true</IsAotCompatible>
+    <!-- CsWinRT reads Windows metadata only to resolve type references; by default it wants the Windows
+         SDK matching TargetPlatformVersion installed. "sdk" takes the newest one installed instead. -->
+    <CsWinRTWindowsMetadata>sdk</CsWinRTWindowsMetadata>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
