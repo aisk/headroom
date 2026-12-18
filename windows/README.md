@@ -6,12 +6,6 @@ Headroom is a small Windows tray app that shows how much quota you have left in 
 
 It does not talk to any vendor server itself. It runs the CLIs you already have installed and signed in, asks them for your usage the same way you would by hand, and shows the result in a panel in the taskbar notification area. See the [main README](../README.md#how-it-works) for the commands it runs and [why this does not use up your tokens or risk your account](../README.md#will-this-get-my-account-banned-or-use-up-my-tokens).
 
-<br clear="right">
-
-## Refreshing
-
-By default, usage refreshes every 5 minutes, when the panel is opened with data older than 2 minutes, or on demand from the refresh button or the tray menu. All of this can be changed in Settings.
-
 ## Install
 
 <a href="https://apps.microsoft.com/detail/9N2X3T516ZFW?mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200"></a>
@@ -19,6 +13,12 @@ By default, usage refreshes every 5 minutes, when the panel is opened with data 
 Requires Windows 10 2004 or later and at least one of the supported CLIs installed and signed in.
 
 Right-click the tray icon for **Refresh now**, **Settings**, and **Quit**. In Settings you can make Headroom start with Windows, turn off tools you don't want to see (they are then never run), and choose how often usage refreshes, including manual only. Windows puts new tray icons in the overflow area (^); drag the icon next to the clock to keep it visible.
+
+## Refreshing
+
+By default, usage refreshes every 5 minutes, when the panel is opened with data older than 2 minutes, or on demand from the refresh button or the tray menu. All of this can be changed in Settings.
+
+<br clear="right">
 
 ## Build
 

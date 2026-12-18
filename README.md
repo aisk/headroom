@@ -6,6 +6,18 @@ Headroom shows how much quota you have left in your AI coding CLIs: **Antigravit
 
 It does not talk to any vendor server itself and never reads your credentials. It runs the CLIs you already have installed and signed in, asks them for your usage the same way you would by hand, and shows the result.
 
+## Will this get my account banned, or use up my tokens?
+
+Headroom is designed to avoid both:
+
+- **No unofficial API access.** It never reads your stored credentials, never calls private web endpoints, and never imitates a browser or a CLI. The usage data comes from the vendor's own CLI.
+- **No prompts are sent.** Every query is a local command or an account query (see [How it works](#how-it-works)). None of them starts a conversation with a model, so polling uses no tokens and no message quota.
+- **Old CLIs are skipped.** On an old CLI, `/usage` might be treated as an ordinary prompt, so Headroom checks the version first (agy ≥ 1.1.11, Claude Code ≥ 2.0) and refuses to run it otherwise.
+- **Your setup is left alone.** Probes run with a read-only sandbox (Codex), with hooks and MCP servers disabled for that one process (Claude Code), and with self-updates disabled (agy). Your saved settings are not changed. Claude Code transcripts created by the probe are deleted afterwards.
+- **Signed-out CLIs are not hammered.** Claude Code's login is checked before `/usage` runs. If agy is signed out, Headroom stops polling it until you refresh by hand, so it cannot keep trying to sign in.
+
+The traffic is what the CLI itself sends when you check usage by hand, a few times an hour. This is not a guarantee from any vendor; check their terms if you are unsure.
+
 <br clear="right">
 
 ## Frontends
@@ -30,18 +42,6 @@ For each tool, Headroom runs one of these commands or protocols, which the CLI p
 | Grok | `grok usage --json`: the CLI's built-in usage report (Grok CLI 2.0 or later). |
 
 Tools whose CLI is not installed are hidden.
-
-## Will this get my account banned, or use up my tokens?
-
-Headroom is designed to avoid both:
-
-- **No unofficial API access.** It never reads your stored credentials, never calls private web endpoints, and never imitates a browser or a CLI. The usage data comes from the vendor's own CLI.
-- **No prompts are sent.** Every query is a local command or an account query (see [How it works](#how-it-works)). None of them starts a conversation with a model, so polling uses no tokens and no message quota.
-- **Old CLIs are skipped.** On an old CLI, `/usage` might be treated as an ordinary prompt, so Headroom checks the version first (agy ≥ 1.1.11, Claude Code ≥ 2.0) and refuses to run it otherwise.
-- **Your setup is left alone.** Probes run with a read-only sandbox (Codex), with hooks and MCP servers disabled for that one process (Claude Code), and with self-updates disabled (agy). Your saved settings are not changed. Claude Code transcripts created by the probe are deleted afterwards.
-- **Signed-out CLIs are not hammered.** Claude Code's login is checked before `/usage` runs. If agy is signed out, Headroom stops polling it until you refresh by hand, so it cannot keep trying to sign in.
-
-The traffic is what the CLI itself sends when you check usage by hand, a few times an hour. This is not a guarantee from any vendor; check their terms if you are unsure.
 
 ## Headroom Script
 
@@ -71,6 +71,6 @@ Headroom uses it so that the frontends share one description of each provider in
 
 ## License
 
-Headroom is licensed under the [GNU General Public License v3.0](LICENSE). Privacy policy: [PRIVACY.md](PRIVACY.md).
+Headroom is licensed under the [GNU General Public License v3.0](LICENSE).
 
 Headroom is not affiliated with Google, Anthropic, OpenAI, or xAI. Product names are used only to identify the CLIs it works with.
