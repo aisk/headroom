@@ -79,9 +79,14 @@ final class MainViewModel: ObservableObject {
     var visibleProviders: [ProviderRow] { providers.filter(\.isVisible) }
 
     var noProvidersText: String {
-        monitor.providers.contains { $0.isInstalled && !$0.isEnabled }
+        if monitor.providers.isEmpty {
+            // A build without its scripts.
+            return "Headroom could not find its provider scripts."
+        }
+        return monitor.providers.contains { $0.isInstalled && !$0.isEnabled }
             ? "All installed tools are turned off. Open Settings from the Headroom menu to show them."
-            : "No supported CLI found. Install Antigravity (agy), Claude Code, Codex, or Grok and sign in."
+            : "No supported CLI found. Install one of these and sign in: "
+                + monitor.providers.map { $0.provider.displayName }.joined(separator: ", ") + "."
     }
 
     func refreshTexts() {

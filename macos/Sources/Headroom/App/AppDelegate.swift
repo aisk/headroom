@@ -27,12 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         settings = settingsStore.load()
-        monitor = UsageMonitor(providers: [
-            scriptProvider("antigravity", displayName: "Antigravity"),
-            scriptProvider("claude", displayName: "Claude"),
-            scriptProvider("codex", displayName: "Codex"),
-            scriptProvider("grok", displayName: "Grok"),
-        ])
+        // One provider per bundled script (core/providers/<id>.xml).
+        monitor = UsageMonitor(providers: ProviderCatalog.loadBundledBlocking())
         model = MainViewModel(monitor: monitor)
         statusItem = StatusItemController(model: model)
         statusItem.onSettings = { [weak self] in self?.showSettings() }
@@ -55,19 +51,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A launch by the user shows the panel right away; a login launch stays in the menu bar.
         if !LaunchAtLogin.isLoginLaunch() {
             DispatchQueue.main.async { self.statusItem.showPanel() }
-        }
-    }
-
-    /// A provider implemented by a bundled script (`core/providers/<id>.xml`).
-    private func scriptProvider(_ id: String, displayName: String) -> any UsageProvider {
-        switch ScriptCatalog.loadProvidersBlocking([id]) {
-        case .success(let providers):
-            return providers[0]
-        case .failure(let error):
-            // A broken bundle is a build bug; show it in the panel rather than hiding the tool.
-            NSLog("Headroom: could not load the \(id) script: \(error)")
-            return UnavailableUsageProvider(
-                id: id, displayName: displayName, message: "Headroom could not load its \(displayName) script.")
         }
     }
 

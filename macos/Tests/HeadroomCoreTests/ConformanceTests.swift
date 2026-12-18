@@ -3,9 +3,7 @@ import XCTest
 
 /// Runs the shared conformance tests in `lang/conformance` and `core/conformance` (see their READMEs).
 final class ConformanceTests: XCTestCase {
-    private static let repository = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent()
+    private static let repository = TestRepository.root
 
     private enum Outcome {
         case value(Value)
@@ -45,7 +43,7 @@ final class ConformanceTests: XCTestCase {
             let scriptFile = "\(try XCTUnwrap(root.attributes["module"])).xml"
             let module = try await engine.load(
                 Data(contentsOf: headroom.appendingPathComponent("providers").appendingPathComponent(scriptFile)), file: scriptFile)
-            let document = try ScriptProviderDocument(module: module)
+            let document = try ProviderModule(module: module)
 
             for test in root.elementChildren {
                 count += 1
@@ -63,7 +61,7 @@ final class ConformanceTests: XCTestCase {
                 let outcome: Outcome
                 do {
                     let value = try await document.evaluate(context: context)
-                    _ = try ScriptResult.snapshot(value, fetchedAt: context.now())
+                    _ = try FetchResult.snapshot(value, fetchedAt: context.now())
                     outcome = .value(value)
                 } catch let error as ScriptError {
                     outcome = .error(error)

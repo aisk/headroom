@@ -1,37 +1,6 @@
 import XCTest
 @testable import HeadroomCore
 
-private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0, _ second: Int = 0, offsetHours: Int = 0) -> Date {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: offsetHours * 3600)!
-    return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second))!
-}
-
-final class ScriptResetParserTests: XCTestCase {
-    private let now = date(2026, 11, 2, 21, offsetHours: 9)
-
-    func testTimeEarlierThanNowRollsToTomorrow() {
-        let reset = ScriptResetParser.tryParse("resets 8pm (Asia/Tokyo)", now: now)
-        XCTAssertEqual(reset, date(2026, 11, 3, 20, offsetHours: 9))
-    }
-
-    func testDateWithYearAndFullMonth() {
-        XCTAssertEqual(
-            ScriptResetParser.tryParse("Resets Nov 5, 2027 at 7:15am (Asia/Tokyo)", now: now),
-            date(2027, 11, 5, 7, 15, offsetHours: 9))
-        XCTAssertEqual(
-            ScriptResetParser.tryParse("resets November 5 (Asia/Tokyo)", now: now),
-            date(2026, 11, 5, offsetHours: 9))
-        XCTAssertNil(ScriptResetParser.tryParse("resets soon", now: now))
-    }
-
-    func testPastDateWithoutYearRollsToNextYear() {
-        XCTAssertEqual(
-            ScriptResetParser.tryParse("resets Jan 3, 9am (Asia/Tokyo)", now: now),
-            date(2027, 1, 3, 9, offsetHours: 9))
-    }
-}
-
 final class CliProcessTests: XCTestCase {
     func testParsesVersions() {
         XCTAssertEqual(CliProcess.parseVersion("2.1.325 (Claude Code)"), CliVersion(2, 1, 325))
@@ -64,8 +33,11 @@ final class CliProcessTests: XCTestCase {
         do {
             _ = try await CliProcess.run("/bin/sh", ["-c", "sleep 30 & sleep 30"], timeout: 1)
             XCTFail("Expected a timeout")
-        } catch let error as UsageProviderError {
-            XCTAssertEqual(error.message, "sh timed out after 1s.")
+        } catch let error as CliError {
+            XCTAssertEqual(error, .timedOut(seconds: 1))
+            XCTAssertEqual(
+                MacProbeSession.scriptError(error, executable: "/bin/sh"),
+                ScriptError(kind: "timeout", message: "sh timed out after 1s."))
         }
         XCTAssertLessThan(Date().timeIntervalSince(start), 10)
     }

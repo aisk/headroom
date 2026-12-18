@@ -8,8 +8,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-1.0.3}"
-BUILD="${BUILD:-$(git rev-list --count HEAD -- . 2>/dev/null || echo 1)}"
+# Release builds get VERSION from the tag (see .github/workflows/build.yml); local builds are 0.0.0.
+VERSION="${VERSION:-0.0.0}"
+# The build number counts the commits that changed what the app is made of: this folder and the scripts it bundles.
+BUILD="${BUILD:-$(git rev-list --count HEAD -- . ../core ../lang 2>/dev/null || echo 1)}"
 BUNDLE_ID="${BUNDLE_ID:-io.github.headroom.mac}"
 SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 

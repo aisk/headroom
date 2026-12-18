@@ -1,14 +1,6 @@
 import XCTest
 @testable import HeadroomCore
 
-final class ClaudeProbeTests: XCTestCase {
-    func testProbeProjectNameMatchesClaudeCode() {
-        let url = URL(fileURLWithPath: "/Users/me/Library/Application Support/Headroom/ClaudeProbe")
-        XCTAssertEqual(
-            MacProbeSession.claudeProjectName(url), "-Users-me-Library-Application-Support-Headroom-ClaudeProbe")
-    }
-}
-
 private final class SignedOutProvider: UsageProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0

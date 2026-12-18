@@ -26,10 +26,6 @@ extension NSRegularExpression {
         firstMatch(in: text, range: NSRange(text.startIndex..., in: text)).map { RegexMatch(result: $0, text: text) }
     }
 
-    func isMatch(_ text: String) -> Bool {
-        firstMatch(in: text) != nil
-    }
-
     func replace(in text: String, with template: String) -> String {
         stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template)
     }

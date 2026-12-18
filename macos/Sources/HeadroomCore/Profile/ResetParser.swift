@@ -1,7 +1,7 @@
 import Foundation
 
 /// Reads reset descriptions such as "resets Nov 5, 7pm (Asia/Tokyo)" or "Resets 11:30pm (Europe/Paris)" (PROFILE.md §6).
-public enum ScriptResetParser {
+public enum ResetParser {
     private static let timeZoneSuffix = NSRegularExpression(#"\((?<tz>[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+)*)\)\s*$"#)
     private static let resetPrefix = NSRegularExpression(#"^resets?\s*"#, ignoreCase: true)
     private static let separators = NSRegularExpression(#"\s+at\s+|,"#, ignoreCase: true)

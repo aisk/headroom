@@ -5,7 +5,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-VERSION="${VERSION:-1.0.3}"
+# Release builds get VERSION from the tag (see .github/workflows/build.yml); local builds are 0.0.0.
+VERSION="${VERSION:-0.0.0}"
 export VERSION
 UNIVERSAL=1 scripts/build-app.sh
 

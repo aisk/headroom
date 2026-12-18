@@ -6,9 +6,7 @@ final class ScriptProbeTests: XCTestCase {
     private var directory: URL!
     private var savedPath: String?
 
-    private static let core = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("core", isDirectory: true)
+    private static let core = TestRepository.core
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-probe-\(UUID().uuidString)")
@@ -29,7 +27,7 @@ final class ScriptProbeTests: XCTestCase {
     }
 
     private func provider(_ id: String) async throws -> ScriptUsageProvider {
-        try await ScriptCatalog.loadProviders([id], from: Self.core)[0]
+        try await ProviderCatalog.loadProviders([id], from: Self.core)[0]
     }
 
     func testCodexProbeSpeaksJsonRpc() async throws {

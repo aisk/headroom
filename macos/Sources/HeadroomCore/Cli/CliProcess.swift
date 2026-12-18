@@ -27,7 +27,8 @@ public struct CliVersion: Comparable, CustomStringConvertible, Sendable {
 
 /// Launches CLI tools with stdin closed and bounded runtime.
 public enum CliProcess {
-    /// Runs a CLI to completion. The whole process tree is killed afterwards or on timeout.
+    /// Runs a CLI to completion. The whole process tree is killed afterwards or on timeout. Throws `CliError`, or
+    /// `CancellationError` when the task is cancelled.
     public static func run(
         _ executable: String,
         _ arguments: [String],
@@ -43,14 +44,13 @@ public enum CliProcess {
         process.closeStdin()
         defer { process.killTree() }
 
-        let name = ((executable as NSString).lastPathComponent as NSString).deletingPathExtension
         return try await withTaskCancellationHandler {
             async let stdout = process.readStandardOutput()
             async let stderr = process.readStandardError()
             if await !process.waitForExit(seconds: timeout) {
                 _ = await (stdout, stderr)
                 if Task.isCancelled { throw CancellationError() }
-                throw UsageProviderError("\(name) timed out after \(Int(timeout))s.")
+                throw CliError.timedOut(seconds: timeout)
             }
 
             let exitCode = await process.waitForExit()

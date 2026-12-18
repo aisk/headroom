@@ -17,6 +17,10 @@ final class MacProbeSession: @unchecked Sendable {
         binary: "claude", overrideVariable: nil, name: "Claude Code", minimum: CliVersion(2, 0, 0), versionTimeout: 15)
     static let codex = CLI(binary: "codex", overrideVariable: nil, name: "Codex CLI", minimum: nil, versionTimeout: 0)
 
+    /// The host's own table of what each provider runs (PROFILE.md §9): the probes take binaries from here, never
+    /// from the scripts. Tests check that the scripts' metadata agrees.
+    static let clis: [String: CLI] = ["antigravity": agy, "claude": claude, "codex": codex, "grok": grok]
+
     static let claudeProbeDirectoryName = "ClaudeProbe"
     private static let claudeProbeSettings = #"{"remoteControlAtStartup":false,"disableAllHooks":true}"#
 
@@ -25,9 +29,22 @@ final class MacProbeSession: @unchecked Sendable {
     private var agyDirectory: URL?
     private var claudeRan = false
 
-    /// The probes, as implementations of the profile's effectful host functions.
+    /// The probes, as implementations of the profile's effectful host functions. A probe's own failures are
+    /// already script errors; anything else it runs into becomes a `general` error, which scripts can catch.
     func functions() -> [String: ScriptImplementation] {
-        probes().mapValues { probe in { _ in try await probe() } }
+        probes().mapValues { probe -> ScriptImplementation in
+            return { _ in
+                do {
+                    return try await probe()
+                } catch let error as ScriptError {
+                    throw error
+                } catch let error as CancellationError {
+                    throw error
+                } catch {
+                    throw ScriptError(kind: "general", message: error.localizedDescription)
+                }
+            }
+        }
     }
 
     func probes() -> [String: () async throws -> Value] {
@@ -71,10 +88,10 @@ final class MacProbeSession: @unchecked Sendable {
 
     private func context(_ cli: CLI) -> Context {
         switch cli.binary {
-        case "agy":
+        case Self.agy.binary:
             let directory = agyProbeDirectory()
             return Context(workingDirectory: directory.path, environment: agyEnvironment(directory))
-        case "claude":
+        case Self.claude.binary:
             claudeRan = true
             return Context(workingDirectory: claudeProbeDirectory.path)
         default:
@@ -93,9 +110,8 @@ final class MacProbeSession: @unchecked Sendable {
                 ("stdout", .string(result.standardOutput)),
                 ("stderr", .string(result.standardError)),
             ]))
-        } catch let error as UsageProviderError {
-            // CliProcess reports timeouts and start failures as provider errors; keep their messages.
-            throw ScriptError(kind: error.message.contains(" timed out after ") ? "timeout" : "general", message: error.message)
+        } catch let error as CliError {
+            throw Self.scriptError(error, executable: executable)
         }
     }
 
@@ -219,12 +235,12 @@ final class MacProbeSession: @unchecked Sendable {
     private func codexUsage() async throws -> Value {
         let executable = try locate(Self.codex)
         // Read-only sandbox and no approvals: the server is only used for account queries.
-        let rpc = try ScriptRpcClient.start(executable, ["-s", "read-only", "-a", "never", "app-server"], label: "codex app-server")
+        let rpc = try JsonRpcClient.start(executable, ["-s", "read-only", "-a", "never", "app-server"], label: "codex app-server")
         return try await withTaskCancellationHandler {
             do {
                 let clientInfo = ScriptMap([("clientInfo", .map(ScriptMap([("name", .string("headroom")), ("version", .string("0.1.0"))])))])
                 _ = try await rpc.request("initialize", params: .map(clientInfo), timeout: 30)
-                try rpc.notify("initialized")
+                try await rpc.notify("initialized")
                 let (account, accountError) = try await Self.capture { try await rpc.request("account/read", params: .map(ScriptMap()), timeout: 20) }
                 let (limits, limitsError) = try await Self.capture { try await rpc.request("account/rateLimits/read", params: nil, timeout: 20) }
                 await rpc.close()
@@ -241,6 +257,21 @@ final class MacProbeSession: @unchecked Sendable {
         }
     }
 
+    /// A process failure as the error PROFILE.md §5.2 gives the script.
+    static func scriptError(_ error: CliError, executable: String) -> ScriptError {
+        let fileName = (executable as NSString).lastPathComponent
+        switch error {
+        case .startFailed(_, let reason):
+            // The file that was started, which says more to the user than an interpreter would.
+            return ScriptError(kind: "general", message: "Failed to start \(fileName): \(reason)")
+        case .timedOut(let seconds):
+            let name = (fileName as NSString).deletingPathExtension
+            return ScriptError(kind: "timeout", message: "\(name) timed out after \(Int(seconds))s.")
+        case .writeFailed(let reason):
+            return ScriptError(kind: "general", message: "\(fileName) connection failed: \(reason)")
+        }
+    }
+
     /// Runs a request and returns its result or its failure as `{kind, message}`.
     private static func capture(_ body: () async throws -> Value) async throws -> (Value, Value) {
         do {
@@ -248,130 +279,5 @@ final class MacProbeSession: @unchecked Sendable {
         } catch let error as ScriptError where error.kind != "script" {
             return (.null, .map(ScriptMap([("kind", .string(error.kind)), ("message", .string(error.message))])))
         }
-    }
-}
-
-/// A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (PROFILE.md §5.6).
-final class ScriptRpcClient: @unchecked Sendable {
-    private let process: ChildProcess
-    private let label: String
-    private var lines: AsyncStream<String>.Iterator
-    private var nextId = 0
-    private let stderrLock = NSLock()
-    private var stderr = ""
-
-    private init(process: ChildProcess, label: String) {
-        self.process = process
-        self.label = label
-        lines = process.standardOutputLines().makeAsyncIterator()
-    }
-
-    static func start(_ executable: String, _ arguments: [String], label: String) throws -> ScriptRpcClient {
-        let process: ChildProcess
-        do {
-            process = try ChildProcess.spawn(
-                executable: executable, arguments: arguments, environment: CliProcess.childEnvironment([:]))
-        } catch let error as UsageProviderError {
-            throw ScriptError(kind: "general", message: error.message)
-        }
-        let client = ScriptRpcClient(process: process, label: label)
-        Task.detached { [weak client] in
-            for await line in process.standardErrorLines() {
-                client?.appendStderr(line)
-            }
-        }
-        return client
-    }
-
-    func notify(_ method: String) throws {
-        try write(ScriptMap([("jsonrpc", .string("2.0")), ("method", .string(method))]))
-    }
-
-    func request(_ method: String, params: Value?, timeout: TimeInterval) async throws -> Value {
-        nextId += 1
-        let id = nextId
-        var message = ScriptMap([("jsonrpc", .string("2.0")), ("id", .number(Double(id))), ("method", .string(method))])
-        if let params {
-            message["params"] = params
-        }
-        try write(message)
-
-        let outcome = try await withThrowingTaskGroup(of: Box?.self) { group in
-            group.addTask { Box(value: try await self.readResponse(id: id, method: method)) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                return nil
-            }
-            let first = try await group.next()!
-            group.cancelAll()
-            return first
-        }
-        guard let outcome else {
-            if Task.isCancelled { throw CancellationError() }
-            throw ScriptError(kind: "timeout", message: "\(label) did not answer \(method) within \(Int(timeout))s.")
-        }
-        return outcome.value
-    }
-
-    private struct Box: @unchecked Sendable {
-        let value: Value
-    }
-
-    private func readResponse(id: Int, method: String) async throws -> Value {
-        while true {
-            guard let line = await lines.next() else {
-                if Task.isCancelled { throw CancellationError() }
-                let detail = CliProcess.firstLine(lastStderrLine())
-                throw ScriptError(kind: "general", message: detail.map { "\(label) exited: \($0)" } ?? "\(label) exited unexpectedly.")
-            }
-            // Skip non-JSON output, notifications, server-initiated requests and responses to other requests.
-            guard case .map(let response)? = try? ScriptJSON.parse(line),
-                  case .number(let responseId)? = response["id"], responseId == Double(id),
-                  response["method"] == nil
-            else {
-                continue
-            }
-            if let error = response["error"], case .map(let details) = error {
-                let detail = details["message"]?.stringValue ?? (try? ScriptJSON.encode(error)) ?? "error"
-                throw ScriptError(kind: "rpc", message: "\(method): \(detail)")
-            }
-            return response["result"] ?? .null
-        }
-    }
-
-    private func write(_ message: ScriptMap) throws {
-        do {
-            try process.write(try ScriptJSON.encode(.map(message)) + "\n")
-        } catch let error as UsageProviderError {
-            throw ScriptError(kind: "general", message: error.message)
-        }
-    }
-
-    private func appendStderr(_ line: String) {
-        stderrLock.lock()
-        defer { stderrLock.unlock() }
-        if stderr.utf8.count < 16 * 1024 {
-            stderr += line + "\n"
-        }
-    }
-
-    private func lastStderrLine() -> String {
-        stderrLock.lock()
-        let text = stderr
-        stderrLock.unlock()
-        // The most recent ERROR line is usually the most useful one.
-        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return lines.last(where: { $0.contains("ERROR") }) ?? lines.last ?? ""
-    }
-
-    /// Closing stdin asks the server to shut down; give it a moment before killing it.
-    func close() async {
-        process.closeStdin()
-        _ = await process.waitForExit(seconds: 2)
-        process.killTree()
-    }
-
-    func kill() {
-        process.killTree()
     }
 }

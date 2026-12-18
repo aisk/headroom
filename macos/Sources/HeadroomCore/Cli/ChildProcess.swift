@@ -60,8 +60,9 @@ final class ChildProcess: @unchecked Sendable {
         var stdoutPipe: [Int32] = [-1, -1]
         var stderrPipe: [Int32] = [-1, -1]
         guard pipe(&stdinPipe) == 0, pipe(&stdoutPipe) == 0, pipe(&stderrPipe) == 0 else {
+            let reason = String(cString: strerror(errno))
             for fd in stdinPipe + stdoutPipe + stderrPipe where fd >= 0 { close(fd) }
-            throw UsageProviderError("Failed to start \(displayName): \(String(cString: strerror(errno)))")
+            throw CliError.startFailed(fileName: displayName, reason: reason)
         }
 
         // Our end of each pipe must not leak into the child.
@@ -116,7 +117,7 @@ final class ChildProcess: @unchecked Sendable {
             close(stdinPipe[1])
             close(stdoutPipe[0])
             close(stderrPipe[0])
-            throw UsageProviderError("Failed to start \(displayName): \(String(cString: strerror(result)))")
+            throw CliError.startFailed(fileName: displayName, reason: String(cString: strerror(result)))
         }
 
         return ChildProcess(pid: pid, name: displayName, stdinFD: stdinPipe[1], stdoutFD: stdoutPipe[0], stderrFD: stderrPipe[0])
@@ -136,7 +137,7 @@ final class ChildProcess: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard stdinFD >= 0 else {
-            throw UsageProviderError("\(name) input is closed.")
+            throw CliError.writeFailed(reason: "input is closed")
         }
 
         var data = Array(text.utf8)
@@ -147,7 +148,7 @@ final class ChildProcess: @unchecked Sendable {
             }
             if written < 0 {
                 if errno == EINTR { continue }
-                throw UsageProviderError("\(name) connection failed: \(String(cString: strerror(errno)))")
+                throw CliError.writeFailed(reason: String(cString: strerror(errno)))
             }
             offset += written
         }
