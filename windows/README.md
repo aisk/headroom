@@ -2,7 +2,7 @@
 
 <img src="docs/screenshot.png" alt="Headroom usage panel" align="right" width="287">
 
-Headroom is a small Windows tray app that shows how much quota you have left in your AI coding CLIs: **Antigravity (`agy`)**, **Claude Code**, **Codex**, and **Grok**.
+Headroom is a small Windows tray app that shows how much quota you have left in your AI coding CLIs: **Antigravity**, **Claude Code**, **Codex**, and **Grok**.
 
 It does not talk to any vendor server itself. It runs the CLIs you already have installed and signed in, asks them for your usage the same way you would by hand, and shows the result in a panel in the taskbar notification area. See the [main README](../README.md#how-it-works) for the commands it runs and [why this does not use up your tokens or risk your account](../README.md#will-this-get-my-account-banned-or-use-up-my-tokens).
 

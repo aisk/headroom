@@ -1,6 +1,6 @@
 # Headroom for macOS
 
-A menu bar app that shows how much quota is left in **Antigravity (`agy`)**, **Claude Code**, **Codex**, and **Grok**. A native Swift port of [Headroom for Windows](../windows).
+A menu bar app that shows how much quota is left in **Antigravity**, **Claude Code**, **Codex**, and **Grok**. A native Swift port of [Headroom for Windows](../windows).
 
 Headroom never talks to vendor servers itself and never reads your credentials. It asks the CLIs you already have signed in for their usage, using commands that send no prompts and spend no tokens. See the [main README](../README.md#how-it-works) for the commands it runs and [why this does not use up your tokens or risk your account](../README.md#will-this-get-my-account-banned-or-use-up-my-tokens).
 
