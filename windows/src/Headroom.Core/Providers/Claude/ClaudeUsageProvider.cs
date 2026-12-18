@@ -21,14 +21,24 @@ public sealed class ClaudeUsageProvider : IUsageProvider
 
     public bool IsInstalled() => CliLocator.Find("claude") is not null;
 
+    /// <summary>The directory the probes run in, created on first use: <c>%LOCALAPPDATA%\Headroom\ClaudeProbe</c>.</summary>
+    internal static string ProbeDirectory
+    {
+        get
+        {
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Headroom", ProbeDirectoryName);
+            Directory.CreateDirectory(directory);
+            return directory;
+        }
+    }
+
     public async Task<UsageSnapshot> FetchAsync(CancellationToken cancellationToken)
     {
         var executable = CliLocator.Find("claude")
             ?? throw new UsageProviderException("Claude Code not found. Install it and run `claude` once to sign in.");
 
-        var probeDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Headroom", ProbeDirectoryName);
-        Directory.CreateDirectory(probeDirectory);
+        var probeDirectory = ProbeDirectory;
         var settingsPath = Path.Combine(probeDirectory, "probe-settings.json");
         await File.WriteAllTextAsync(settingsPath, ProbeSettings, cancellationToken).ConfigureAwait(false);
 
@@ -93,7 +103,7 @@ public sealed class ClaudeUsageProvider : IUsageProvider
     /// Claude Code records every run as a project transcript. Remove the ones created by our dedicated
     /// probe directory so background polling does not clutter the user's history.
     /// </summary>
-    private static void CleanupProbeTranscripts(string probeDirectory)
+    internal static void CleanupProbeTranscripts(string probeDirectory)
     {
         try
         {

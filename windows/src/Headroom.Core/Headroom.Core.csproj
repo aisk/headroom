@@ -6,4 +6,15 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Headroom.Core.Tests" />
+  </ItemGroup>
+
+  <!-- The prelude and the provider scripts ship inside the assembly; release builds load them only from
+       there (core/PROFILE.md §1). -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\..\core\prelude.xml" LogicalName="core/prelude.xml" />
+    <EmbeddedResource Include="..\..\..\core\providers\*.xml" LogicalName="core/providers/%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>

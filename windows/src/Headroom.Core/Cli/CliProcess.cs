@@ -6,6 +6,9 @@ namespace Headroom.Core.Cli;
 
 public sealed record CliResult(int ExitCode, string StandardOutput, string StandardError);
 
+/// <summary>A CLI process outlived its timeout and was killed.</summary>
+public sealed class CliTimeoutException(string message) : UsageProviderException(message);
+
 /// <summary>
 /// Launches CLI tools hidden, with stdin closed, and with bounded runtime.
 /// </summary>
@@ -102,7 +105,7 @@ public static class CliProcess
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new UsageProviderException($"{Path.GetFileNameWithoutExtension(info.FileName)} timed out after {timeout.TotalSeconds:0}s.");
+            throw new CliTimeoutException($"{Path.GetFileNameWithoutExtension(info.FileName)} timed out after {timeout.TotalSeconds:0}s.");
         }
         finally
         {

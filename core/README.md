@@ -1,6 +1,6 @@
 # Headroom provider scripts
 
-Each AI CLI is read by one [Headroom Script](../lang) module, shared by the frontends instead of a parser per platform. The macOS app and the command line run them; the Windows app still has its own C# parsers until its interpreter is written.
+Each AI CLI is read by one [Headroom Script](../lang) module, shared by the frontends instead of a parser per platform. The Windows and macOS apps and the command line all run them.
 
 | Path | Contents |
 | --- | --- |

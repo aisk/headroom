@@ -2,6 +2,7 @@ using Headroom.Core.Providers.Antigravity;
 using Headroom.Core.Providers.Claude;
 using Headroom.Core.Providers.Codex;
 using Headroom.Core.Providers.Grok;
+using Headroom.Core.Providers.Scripted;
 using Headroom.Core.Settings;
 using Headroom.Core.Usage;
 using Headroom.Flyout;
@@ -52,7 +53,13 @@ public partial class App : Application
         }
 
         _settings = _settingsStore.Load();
-        _monitor = new UsageMonitor((IUsageProvider[])[new AntigravityUsageProvider(), new ClaudeUsageProvider(), new CodexUsageProvider(), new GrokUsageProvider()]);
+        _monitor = new UsageMonitor((IUsageProvider[])
+        [
+            ScriptProvider("antigravity", () => new AntigravityUsageProvider()),
+            ScriptProvider("claude", () => new ClaudeUsageProvider()),
+            ScriptProvider("codex", () => new CodexUsageProvider()),
+            ScriptProvider("grok", () => new GrokUsageProvider()),
+        ]);
         _viewModel = new MainViewModel(_monitor, DispatcherQueue.GetForCurrentThread());
         ApplySettings();
 
@@ -74,6 +81,21 @@ public partial class App : Application
         if (!AutoStart.IsStartupLaunch())
         {
             DispatcherQueue.GetForCurrentThread().TryEnqueue(DispatcherQueuePriority.Low, () => GetFlyout().ShowAt(_tray.GetIconRect()));
+        }
+    }
+
+    /// <summary>A provider implemented by a bundled script (<c>core/providers/&lt;id&gt;.xml</c>).</summary>
+    private static IUsageProvider ScriptProvider(string id, Func<IUsageProvider> fallback)
+    {
+        try
+        {
+            return ScriptCatalog.LoadBundled(id);
+        }
+        catch (Exception ex)
+        {
+            // A broken bundle is a build bug; fall back to the native provider so the app keeps working.
+            System.Diagnostics.Debug.WriteLine($"Headroom: could not load the {id} script: {ex}");
+            return fallback();
         }
     }
 

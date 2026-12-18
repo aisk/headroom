@@ -39,4 +39,4 @@ The language itself can only compute: lists, maps, strings, regular expressions,
 | [`headroom-script.xsd`](headroom-script.xsd) | An XML Schema for editors and `xmllint`. |
 | [`conformance/`](conformance) | The tests every interpreter must pass. |
 
-Interpreters exist in Swift ([`macos/Sources/HeadroomCore/Script`](../macos/Sources/HeadroomCore/Script)) and Python ([`cli/headroom/script`](../cli/headroom/script)); C# is to come. Headroom's own use of the language is in [`core/`](../core).
+Interpreters exist in C# ([`windows/src/Headroom.Core/Script`](../windows/src/Headroom.Core/Script)), Swift ([`macos/Sources/HeadroomCore/Script`](../macos/Sources/HeadroomCore/Script)) and Python ([`cli/headroom/script`](../cli/headroom/script)). Headroom's own use of the language is in [`core/`](../core).

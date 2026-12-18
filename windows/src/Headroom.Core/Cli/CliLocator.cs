@@ -37,6 +37,9 @@ public static class CliLocator
         return null;
     }
 
+    /// <summary>The directories searched for CLIs, as a <c>PATH</c> value for the processes Headroom starts.</summary>
+    public static string SearchPath => string.Join(';', SearchDirectories());
+
     private static IEnumerable<string> SearchDirectories()
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
