@@ -14,7 +14,7 @@ It does not talk to any vendor server itself and never reads your credentials. I
 | --- | --- | --- |
 | [`windows/`](windows) | Windows tray app (C#, WinUI 3) | [Microsoft Store](https://apps.microsoft.com/detail/9N2X3T516ZFW?mode=direct) |
 | [`macos/`](macos) | macOS menu bar app (Swift, SwiftUI) | DMG releases |
-| [`cli/`](cli) | Command line | Planned |
+| [`cli/`](cli) | Command line for macOS and Linux (Python, one-file zipapp) | Build from source |
 
 Each folder builds on its own; see its README.
 

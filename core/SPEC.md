@@ -1,6 +1,6 @@
 # Headroom provider scripts
 
-Providers (the code that asks a CLI for its usage and turns the answer into a usage snapshot) are written once, as XML scripts in `core/providers/`, and run by a small interpreter that each frontend implements in its own language (C# on Windows, Swift on macOS, later the CLI). This document is the contract every interpreter follows. Behaviour not described here is a bug in the spec; `core/conformance/` holds the tests every interpreter must pass.
+Providers (the code that asks a CLI for its usage and turns the answer into a usage snapshot) are written once, as XML scripts in `core/providers/`, and run by a small interpreter that each frontend implements in its own language (C# on Windows, Swift on macOS, Python for the CLI). This document is the contract every interpreter follows. Behaviour not described here is a bug in the spec; `core/conformance/` holds the tests every interpreter must pass.
 
 The language is expression oriented, lexically scoped and has first-class closures, like Scheme, but it has no text syntax of its own: **the XML document is the syntax tree**. It has built-in lists and maps instead of pairs, no `define`, no macros, no continuations and no mutation.
 
@@ -12,7 +12,7 @@ Scripts cannot start processes, read the environment or touch files. Everything 
 
 Documents are UTF-8. A document with a `DOCTYPE` declaration is rejected. XML normalizes line breaks to `\n`; a carriage return is written `&#13;`. XML 1.0 cannot contain most control characters (U+0000–U+001F other than tab, line feed and carriage return), not even as character references; a script that needs one builds it with `json-parse` (`"\u001b"`).
 
-Release builds load providers and the prelude **only from inside the signed application**: the bundle's resources on macOS, resources embedded in the assembly on Windows. They never read scripts from the working directory, the data directory, or a path given by an environment variable. Debug builds may additionally honour `HEADROOM_CORE_DIR`. Tests load from the repository.
+Release builds load providers and the prelude **only from inside the shipped program**: the signed bundle's resources on macOS, resources embedded in the assembly on Windows, the files inside the zipapp archive for the CLI. They never read scripts from the working directory, the data directory, or a path given by an environment variable. Debug builds (for the CLI: running from a source checkout) may additionally honour `HEADROOM_CORE_DIR`. Tests load from the repository.
 
 When a document is loaded the host checks it statically and rejects it with a `script` error (§3.5) on: unknown attributes, binding a reserved name (§3.3), and a malformed header.
 
@@ -276,7 +276,7 @@ Probes are the only way a script reaches a CLI. Each one is implemented by the h
 
 ### 8.2 Grok
 
-`grok-version` and `grok-usage`. CLI name `Grok CLI`. Minimum version `2.0.0`, version timeout 15 s. Main command `grok usage --json`, timeout 30 s, in the app's working directory.
+`grok-version` and `grok-usage`. CLI name `Grok CLI`. Minimum version `2.0.0`, version timeout 15 s. Main command `grok usage --json`, timeout 30 s, in the app's working directory (the CLI uses `/`, like an app started from the macOS Finder).
 
 ### 8.3 Antigravity
 
@@ -284,7 +284,7 @@ Probes are the only way a script reaches a CLI. Each one is implemented by the h
 
 ### 8.4 Claude Code
 
-`claude-version`, `claude-auth-status` and `claude-usage`. CLI name `Claude Code`. Minimum version `2.0.0` (gating both main commands), version timeout 15 s. All run in the probe directory `ClaudeProbe` inside Headroom's data directory (`%LOCALAPPDATA%\Headroom` on Windows, `~/Library/Application Support/Headroom` on macOS).
+`claude-version`, `claude-auth-status` and `claude-usage`. CLI name `Claude Code`. Minimum version `2.0.0` (gating both main commands), version timeout 15 s. All run in the probe directory `ClaudeProbe` inside Headroom's data directory (`%LOCALAPPDATA%\Headroom` on Windows, `~/Library/Application Support/Headroom` on macOS, `$XDG_DATA_HOME/Headroom` or `~/.local/share/Headroom` on Linux).
 
 - `claude-auth-status`: `claude auth status --json`, timeout 15 s.
 - `claude-usage`: writes `probe-settings.json` (`{"remoteControlAtStartup":false,"disableAllHooks":true}`) into the probe directory, then runs `claude --strict-mcp-config --settings <that file> /usage` with `NO_COLOR=1`, timeout 60 s. Afterwards it deletes the transcript folder Claude Code created for the probe directory: `<config>/projects/<name>`, where `<config>` is `CLAUDE_CONFIG_DIR` or `~/.claude` and `<name>` is the probe directory's full path with every character that is not an ASCII letter or digit replaced by `-`; only when `<name>` ends with `-Headroom-ClaudeProbe`.

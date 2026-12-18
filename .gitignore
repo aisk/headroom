@@ -5,3 +5,7 @@
 
 # Local Claude Code settings
 .claude/settings.local.json
+
+# CLI build output
+cli/dist/
+__pycache__/
