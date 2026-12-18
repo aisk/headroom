@@ -1,0 +1,152 @@
+# Tests and builds every frontend on each push and pull request. A tag vX.Y.Z also publishes a GitHub
+# release with the macOS DMG, the command line zipapp and the Microsoft Store upload package.
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        shell: bash
+        run: |
+          # vX.Y.Z from a tag; 0.0.0 for any other build.
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "::error::Release tags must look like v1.2.3, not ${GITHUB_REF#refs/tags/}"
+            exit 1
+          else
+            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+          fi
+
+  cli:
+    needs: version
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # The oldest supported Python and a current one.
+        python: ["3.9", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install xmllint
+        run: sudo apt-get install -y --no-install-recommends libxml2-utils
+      - name: Test
+        working-directory: cli
+        run: python -W error::ResourceWarning -m unittest discover -s tests -t . -v
+      - name: Type-check
+        working-directory: cli
+        run: |
+          python -m pip install --quiet "mypy<1.19"
+          python -m mypy --strict --python-version 3.9 headroom tests build.py
+      - name: Build the zipapp
+        if: matrix.python == '3.13'
+        run: |
+          python cli/build.py --version "${{ needs.version.outputs.version }}" --output "dist/headroom-${{ needs.version.outputs.version }}.pyz"
+          python "dist/headroom-${{ needs.version.outputs.version }}.pyz" --version
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.13'
+        with:
+          name: cli
+          path: dist/*.pyz
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The app's build number counts the commits that touched macos/.
+          fetch-depth: 0
+      - name: Test
+        run: swift test
+      - name: Build the DMG
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/build-dmg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: macos/build/*.dmg
+          if-no-files-found: error
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test
+        run: dotnet test tests/Headroom.Core.Tests
+      - name: Set the package version
+        shell: pwsh
+        run: |
+          # The Store requires the fourth part to be 0.
+          $manifest = "src/Headroom/Package.appxmanifest"
+          $pattern = '(<Identity\b[^>]*?\sVersion=")[^"]*(")'
+          $text = Get-Content $manifest -Raw
+          if ($text -notmatch $pattern) { throw "Identity version not found in $manifest" }
+          $version = "${{ needs.version.outputs.version }}.0"
+          Set-Content $manifest ([regex]::Replace($text, $pattern, '${1}' + $version + '${2}')) -NoNewline
+          Select-String -Path $manifest -Pattern 'Version=' | Select-Object -First 1
+      - name: Build the Store package
+        shell: pwsh
+        run: |
+          # Native AOT needs the MSVC linker, which it finds through vswhere.
+          $env:PATH = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer;$env:PATH"
+          dotnet msbuild src/Headroom -restore `
+            -p:Configuration=Release -p:Platform=x64 -p:Packaged=true `
+            -p:GenerateAppxPackageOnBuild=true -p:UapAppxPackageBuildMode=StoreUpload `
+            -p:AppxBundle=Always "-p:AppxBundlePlatforms=x64|ARM64" -p:AppxSymbolPackageEnabled=false `
+            "-p:AppxPackageDir=$PWD\artifacts\AppPackages\"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: windows/artifacts/AppPackages/*.msixupload
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [version, cli, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l artifacts
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --title "Headroom ${{ needs.version.outputs.version }}" --generate-notes
