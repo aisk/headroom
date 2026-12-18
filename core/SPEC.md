@@ -111,6 +111,7 @@ An error has a `kind` (string) and a `message` (string). It is raised by `<fail>
 | `sign-in` | The CLI needs the user to sign in. |
 | `timeout` | A process or request outlived its timeout. |
 | `rpc` | A JSON-RPC error response. |
+| `not-found` | A probe could not find its CLI. |
 | `script` | A mistake in the script: unknown element, bad arity, wrong type, unbound variable, a limit exceeded. **Never caught by `<catch>`.** |
 
 When the host cancels a fetch (the user quit, the app is shutting down, the fetch deadline passed), evaluation stops with a cancellation that no `<catch>` sees; `<finally>` blocks still run.
@@ -216,7 +217,7 @@ Patterns use what .NET (`RegexOptions.CultureInvariant`) and ICU (`NSRegularExpr
 | `version s` | The first `major.minor[.patch]` in `s` as `x.y.z` (patch defaults to `0`), or `null`. |
 | `version-compare a b` | `-1`, `0` or `1`, comparing two such strings numerically. |
 | `now` | The current time as `YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds). |
-| `parse-time x` | `x` as `YYYY-MM-DDTHH:MM:SSZ`, truncated to whole seconds, or `null` when it cannot be read or is `null`. `x` is a number of seconds since the Unix epoch, a string holding such a number, or an ISO 8601 date-time string with an optional fraction of any length and an offset or `Z` (none means UTC). |
+| `parse-time x` | `x` as `YYYY-MM-DDTHH:MM:SSZ`, truncated to whole seconds, or `null` when it cannot be read or is `null`. `x` is a number of seconds since the Unix epoch, a string holding such a number, an ISO 8601 date-time string (`T` or a space between date and time) with an optional fraction of any length and an offset or `Z` (none means UTC), or a date `YYYY-MM-DD` (midnight UTC). |
 | `parse-reset s` | A human reset description read as in §6, as `YYYY-MM-DDTHH:MM:SSZ`, or `null`. |
 | `log parts…` | Writes the concatenated text forms to the host's debug log in debug builds; does nothing in release builds. Never log raw CLI output: it contains account details. |
 
@@ -257,7 +258,7 @@ Probes are the only way a script reaches a CLI. Each one is implemented by the h
 
 ### 8.1 Common behaviour
 
-- The provider's binary (with its `override-env`) is located once per fetch; every process of the fetch uses that absolute path. When it is missing, the probe raises `general` with `{name} not found.`, where `{name}` is the probe's CLI name below.
+- The provider's binary (with its `override-env`) is located once per fetch; every process of the fetch uses that absolute path. When it is missing, the probe raises `not-found` with `{name} not found.`, where `{name}` is the probe's CLI name below; scripts usually catch it to add install instructions.
 - Processes run with standard input closed, standard output and standard error decoded as UTF-8 (invalid bytes become U+FFFD) and kept up to 1 MiB each, and `PATH` set to the host's CLI search path (so `#!/usr/bin/env node` shims work). When a process exits or times out, its whole process tree is killed. On Windows, `.cmd` and `.bat` files run through `%SystemRoot%\System32\cmd.exe /d /s /c`.
 - **Versions.** `grok-version`, `agy-version` and `claude-version` run the binary with `--version`, with the same working directory and environment as that CLI's other probes, and return the first `major.minor[.patch]` in its standard output as `x.y.z`, or `null`. The result is cached for the rest of the fetch. Scripts compare it with the minimum themselves (`version-compare`) and write their own messages.
 - **Version gate.** Old CLIs may treat `/usage` as a prompt, so the host does not rely on scripts for this: before the main command of a probe with a minimum version, the host takes the version (running the version probe if the script has not) and, when it is unknown or lower than the minimum, raises a `script` error instead of running anything. A correct script checks first and never hits this.

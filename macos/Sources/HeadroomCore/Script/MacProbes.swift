@@ -53,7 +53,7 @@ final class MacProbeSession: @unchecked Sendable {
     private func locate(_ cli: CLI) throws -> String {
         if let path = located[cli.binary] { return path }
         guard let path = CliLocator.find(cli.binary, overrideEnvironmentVariable: cli.overrideVariable) else {
-            throw ScriptError(kind: "general", message: "\(cli.name) not found.")
+            throw ScriptError(kind: "not-found", message: "\(cli.name) not found.")
         }
         located[cli.binary] = path
         return path

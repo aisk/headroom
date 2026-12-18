@@ -38,7 +38,12 @@
   </let>
 
   <fetch>
-    <let name="cli-version"><grok-version/></let>
+    <let name="cli-version">
+      <try>
+        <grok-version/>
+        <catch kinds="not-found"><fail>Grok CLI not found. Install Grok Build and run `grok login`.</fail></catch>
+      </try>
+    </let>
     <when>
       <is-null><get name="cli-version"/></is-null>
       <fail>Could not determine the Grok CLI version; skipping the usage report.</fail>

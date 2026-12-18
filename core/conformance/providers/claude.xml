@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- "now" is 2026-11-02 21:00 in Asia/Tokyo for every test. -->
+<provider-tests provider="claude">
+
+  <test name="parses the inline report and stops at usage insights" now="2026-11-02T12:00:00Z" zone="Asia/Tokyo">
+    <probe name="claude-version"><s>2.1.325</s></probe>
+    <probe name="claude-auth-status">
+      <map>
+        <code><num>0</num></code>
+        <stdout><s>{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "email": "me@example.com", "subscriptionType": "max"}</s></stdout>
+        <stderr><s/></stderr>
+      </map>
+    </probe>
+    <probe name="claude-usage">
+      <map>
+        <code><num>0</num></code>
+        <stdout><![CDATA[You are currently using your subscription to power your Claude Code usage
+
+Current session: 23% used · resets 11pm (Asia/Tokyo)
+Current week (all models): 7% used · resets Nov 5, 7pm (Asia/Tokyo)
+Current week (Fable): 0% used · resets soon
+
+What's contributing to your usage?
+Last 24h · 44 requests · 4 sessions
+  54%  Turn off skills you don't use · 11k tokens per request
+]]></stdout>
+        <stderr><s/></stderr>
+      </map>
+    </probe>
+    <expect>
+      <map>
+        <windows>
+          <list>
+            <map><label>Session</label><used><num>23</num></used><resets-at>2026-11-02T14:00:00Z</resets-at></map>
+            <map><group>All models</group><label>Weekly</label><used><num>7</num></used><resets-at>2026-11-05T10:00:00Z</resets-at></map>
+            <map><group>Fable</group><label>Weekly</label><used><num>0</num></used><reset-text>resets soon</reset-text></map>
+          </list>
+        </windows>
+        <account>me@example.com</account>
+        <plan>Max</plan>
+      </map>
+    </expect>
+  </test>
+
+  <test name="parses the panel report with ANSI escapes from both streams" now="2026-11-02T12:00:00Z" zone="Asia/Tokyo">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status">
+      <map>
+        <code><num>0</num></code>
+        <stdout><s>{"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "pro"}</s></stdout>
+        <stderr><s/></stderr>
+      </map>
+    </probe>
+    <probe name="claude-usage">
+      <map>
+        <code><num>0</num></code>
+        <stdout>
+          <json-parse><s>"\u001b[1mCurrent session\u001b[0m\n  ████▌     9% used\n  Resets 10:30pm (Asia/Tokyo)\n\n"</s></json-parse>
+        </stdout>
+        <stderr><s>Current week (all models)&#10;  ██  60% left&#10;  Resets Nov 5 at 7pm (Asia/Tokyo)&#10;</s></stderr>
+      </map>
+    </probe>
+    <expect>
+      <map>
+        <windows>
+          <list>
+            <map><label>Session</label><used><num>9</num></used><resets-at>2026-11-02T13:30:00Z</resets-at></map>
+            <map><group>All models</group><label>Weekly</label><used><num>40</num></used><resets-at>2026-11-05T10:00:00Z</resets-at></map>
+          </list>
+        </windows>
+        <plan>Pro</plan>
+      </map>
+    </expect>
+  </test>
+
+  <test name="a panel stops at the next header and looks at most four lines ahead" now="2026-11-02T12:00:00Z" zone="Asia/Tokyo">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>1</num></code><stdout><s>error: unknown command 'auth'</s></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage">
+      <map>
+        <code><num>0</num></code>
+        <stdout><s>Current session&#10;Current week (all models)&#10;a&#10;b&#10;c&#10;d&#10;  5% used&#10;Current week (Fable)&#10;12% used&#10;resets in a while</s></stdout>
+        <stderr><s/></stderr>
+      </map>
+    </probe>
+    <expect>
+      <map>
+        <windows>
+          <list>
+            <map><group>Fable</group><label>Weekly</label><used><num>12</num></used><reset-text>resets in a while</reset-text></map>
+          </list>
+        </windows>
+      </map>
+    </expect>
+  </test>
+
+  <test name="a signed-out login never runs /usage">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>1</num></code><stdout><s>{"loggedIn": false}</s></stdout><stderr><s/></stderr></map></probe>
+    <error kind="sign-in" message="Claude Code is not signed in. Run `claude` and use /login."/>
+  </test>
+
+  <test name="an API key login has no plan usage">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status">
+      <map><code><num>0</num></code><stdout><s>{"loggedIn": true, "authMethod": "apiKey", "apiProvider": "firstParty"}</s></stdout><stderr><s/></stderr></map>
+    </probe>
+    <error kind="general" message="Claude Code is signed in with apiKey; plan usage is only available for claude.ai subscriptions."/>
+  </test>
+
+  <test name="a third-party provider has no plan usage">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status">
+      <map><code><num>0</num></code><stdout><s>{"loggedIn": true, "authMethod": " ", "apiProvider": "bedrock"}</s></stdout><stderr><s/></stderr></map>
+    </probe>
+    <error kind="general" message="Claude Code is signed in with bedrock; plan usage is only available for claude.ai subscriptions."/>
+  </test>
+
+  <test name="an expired login in the report requires sign-in">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage">
+      <map><code><num>1</num></code><stdout><s>API Error: 401 {"type":"authentication_error"} · Please run /login</s></stdout><stderr><s/></stderr></map>
+    </probe>
+    <error kind="sign-in" message="Claude Code is signed out or its login expired. Run `claude` and use /login."/>
+  </test>
+
+  <test name="an expired token requires sign-in">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage">
+      <map><code><num>1</num></code><stdout><s/></stdout><stderr><s>OAuth token has expired. Please run /login</s></stderr></map>
+    </probe>
+    <error kind="sign-in"/>
+  </test>
+
+  <test name="a rate limit is explained">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage"><map><code><num>1</num></code><stdout><s>Error: rate_limit_error</s></stdout><stderr><s/></stderr></map></probe>
+    <error kind="general" message="Claude's usage endpoint is rate limited right now; try again later."/>
+  </test>
+
+  <test name="failing to load usage data is explained">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage"><map><code><num>1</num></code><stdout><s>Failed to load usage data: 500</s></stdout><stderr><s/></stderr></map></probe>
+    <error kind="general" message="Claude Code could not load usage data; try again later."/>
+  </test>
+
+  <test name="a subscription without quotas is explained">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage">
+      <map><code><num>0</num></code><stdout><s>You are currently using your&#10;subscription to power your Claude Code usage&#10;</s></stdout><stderr><s/></stderr></map>
+    </probe>
+    <error kind="general" message="Claude did not report session or weekly limits for this subscription."/>
+  </test>
+
+  <test name="usage insights alone are not quotas">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage">
+      <map><code><num>0</num></code><stdout><s>What’s contributing to your usage?&#10;  54% used by skills</s></stdout><stderr><s/></stderr></map>
+    </probe>
+    <error kind="general" message="Claude printed an empty usage report."/>
+  </test>
+
+  <test name="unknown output shows its first line">
+    <probe name="claude-version"><s>2.0.0</s></probe>
+    <probe name="claude-auth-status"><map><code><num>0</num></code><stdout><s/></stdout><stderr><s/></stderr></map></probe>
+    <probe name="claude-usage"><map><code><num>0</num></code><stdout><s>&#10;  Something odd happened&#10;more</s></stdout><stderr><s/></stderr></map></probe>
+    <error kind="general" message="Claude: Something odd happened"/>
+  </test>
+
+  <test name="a missing CLI gets install instructions">
+    <probe name="claude-version"><fail kind="not-found">Claude Code not found.</fail></probe>
+    <error kind="general" message="Claude Code not found. Install it and run `claude` once to sign in."/>
+  </test>
+
+  <test name="an unreadable version">
+    <probe name="claude-version"><null/></probe>
+    <error kind="general" message="Could not determine the Claude Code version; skipping /usage."/>
+  </test>
+
+  <test name="an old version">
+    <probe name="claude-version"><s>1.0.128</s></probe>
+    <error kind="general" message="Claude Code 1.0.128 is too old for /usage; update to 2.0.0 or later."/>
+  </test>
+</provider-tests>

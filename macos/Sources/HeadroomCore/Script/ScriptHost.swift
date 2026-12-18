@@ -80,7 +80,7 @@ enum ScriptHostBuiltins {
     }
 
     private static let isoPattern = try! NSRegularExpression(
-        pattern: #"^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt ]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|z|[+-][0-9]{2}:?[0-9]{2})?$"#)
+        pattern: #"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[Tt ]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|z|[+-][0-9]{2}:?[0-9]{2})?)?$"#)
 
     static func parseTime(_ value: Value) -> Date? {
         switch value {
@@ -101,9 +101,9 @@ enum ScriptHostBuiltins {
             components.year = Int(group(1)!)
             components.month = Int(group(2)!)
             components.day = Int(group(3)!)
-            components.hour = Int(group(4)!)
-            components.minute = Int(group(5)!)
-            components.second = Int(group(6)!)
+            components.hour = group(4).flatMap { Int($0) } ?? 0
+            components.minute = group(5).flatMap { Int($0) } ?? 0
+            components.second = group(6).flatMap { Int($0) } ?? 0
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = utc
             guard components.isValidDate(in: calendar), let base = calendar.date(from: components) else {

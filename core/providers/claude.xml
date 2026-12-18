@@ -1,0 +1,281 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Claude subscription usage, from Claude Code's built-in /usage command run non-interactively
+  (probes claude-auth-status and claude-usage). /usage is a local slash command, so it sends no model prompt.
+  The report is text, e.g. "Current week (all models): 7% used · resets Nov 5, 7pm (Asia/Tokyo)".
+-->
+<provider id="claude" name="Claude" binary="claude">
+
+  <!-- Guard against old CLIs that might treat "/usage" as a prompt and spend tokens. -->
+  <let name="min-version"><s>2.0.0</s></let>
+
+  <!-- Mirrors the authentication markers CodexBar uses for Claude CLI failures. -->
+  <let name="authentication-markers">
+    <list>
+      <s>authentication_error</s><s>permission_error</s><s>token_expired</s><s>token expired</s><s>token has expired</s>
+      <s>oauth account information not found</s><s>does not have access to claude code</s><s>run /login</s>
+      <s>run `claude login`</s><s>run claude login</s><s>api error: 401</s><s>api error: 403</s><s>forbidden</s>
+      <s>invalid api key</s><s>invalid_api_key</s><s>invalid credential</s><s>not authenticated</s><s>not authorized</s>
+      <s>not logged in</s><s>token revoked</s><s>unauthorized</s>
+    </list>
+  </let>
+
+  <let name="rate-limit-markers"><list><s>rate_limit_error</s><s>rate limited</s><s>ratelimited</s></list></let>
+
+  <!-- Parsed JSON output of `claude auth status`, or null when the output is not the expected JSON (e.g. an older CLI). -->
+  <let name="parse-auth-status">
+    <fn params="output">
+      <let name="text"><extract-json-object><get name="output"/></extract-json-object></let>
+      <let name="json">
+        <when><get name="text"/><try><json-parse><get name="text"/></json-parse><catch><null/></catch></try></when>
+      </let>
+      <let name="field">
+        <fn params="key">
+          <let name="value"><as-string><at><get name="json"/><get name="key"/></at></as-string></let>
+          <when><and><get name="value"/><ne><trim><get name="value"/></trim><s/></ne></and><get name="value"/></when>
+        </fn>
+      </let>
+      <when>
+        <and><is-map><get name="json"/></is-map><is-bool><get name="json" path="loggedIn"/></is-bool></and>
+        <map>
+          <logged-in><get name="json" path="loggedIn"/></logged-in>
+          <auth-method><field>authMethod</field></auth-method>
+          <api-provider><field>apiProvider</field></api-provider>
+          <email><field>email</field></email>
+          <subscription-type><field>subscriptionType</field></subscription-type>
+        </map>
+      </when>
+    </fn>
+  </let>
+
+  <!-- Signed in with a claude.ai subscription, the only login that has /usage quotas. -->
+  <let name="is-subscription">
+    <fn params="auth">
+      <and>
+        <eq><lower><or><get name="auth" path="auth-method"/><s/></or></lower>claude.ai</eq>
+        <or>
+          <is-null><get name="auth" path="api-provider"/></is-null>
+          <eq><lower><get name="auth" path="api-provider"/></lower>firstparty</eq>
+        </or>
+      </and>
+    </fn>
+  </let>
+
+  <!-- "Current week (all models)" gives group "All models", label "Weekly"; "Current session" gives label "Session". -->
+  <let name="split-label">
+    <fn params="raw">
+      <let name="parts"><match pattern="^Current\s+(?&lt;kind&gt;\w+)\s*(?:\((?&lt;scope&gt;[^)]+)\))?" ignore-case="true"><get name="raw"/></match></let>
+      <if>
+        <is-null><get name="parts"/></is-null>
+        <map><label><get name="raw"/></label></map>
+        <map>
+          <group><when><get name="parts" path="scope"/><capitalize><trim><get name="parts" path="scope"/></trim></capitalize></when></group>
+          <label>
+            <let name="kind"><lower><get name="parts" path="kind"/></lower></let>
+            <cond>
+              <case><eq><get name="kind"/>session</eq>Session</case>
+              <case><eq><get name="kind"/>week</eq>Weekly</case>
+              <case><eq><get name="kind"/>day</eq>Daily</case>
+              <else><capitalize><get name="parts" path="kind"/></capitalize></else>
+            </cond>
+          </label>
+        </map>
+      </if>
+    </fn>
+  </let>
+
+  <let name="make-window">
+    <fn params="raw-label pct kind reset">
+      <let name="value"><or><to-number><get name="pct"/></to-number><num>0</num></or></let>
+      <let name="used">
+        <if><eq><lower><get name="kind"/></lower>left</eq><sub><num>100</num><get name="value"/></sub><get name="value"/></if>
+      </let>
+      <let name="names"><split-label><trim><get name="raw-label"/></trim></split-label></let>
+      <let name="reset-text"><when><get name="reset"/><trim><get name="reset"/></trim></when></let>
+      <let name="resets-at"><when><get name="reset-text"/><parse-reset><get name="reset-text"/></parse-reset></when></let>
+      <map>
+        <group><get name="names" path="group"/></group>
+        <label><get name="names" path="label"/></label>
+        <used><clamp><get name="used"/><num>0</num><num>100</num></clamp></used>
+        <resets-at><get name="resets-at"/></resets-at>
+        <reset-text><if><is-null><get name="resets-at"/></is-null><get name="reset-text"/></if></reset-text>
+      </map>
+    </fn>
+  </let>
+
+  <!-- Panel form used by the interactive TUI: a header line, then a percentage line, then a reset line. -->
+  <let name="is-header">
+    <fn params="line">
+      <test pattern="^\s*(?&lt;label&gt;Current (?:session|week)[^:]*?)\s*:?\s*$" ignore-case="true"><get name="line"/></test>
+    </fn>
+  </let>
+
+  <!-- Reads the up to four lines after a header (from index j up to end), stopping at the next header.
+       A line that gives the percentage is not also read as the reset line. -->
+  <let name="read-panel">
+    <fn params="rows j end found">
+      <if>
+        <or><ge><get name="j"/><get name="end"/></ge><is-header><at><get name="rows"/><get name="j"/></at></is-header></or>
+        <get name="found"/>
+        <do>
+          <let name="line"><at><get name="rows"/><get name="j"/></at></let>
+          <let name="percent">
+            <when>
+              <is-null><get name="found" path="pct"/></is-null>
+              <match pattern="(?&lt;pct&gt;\d+(?:\.\d+)?)\s*%\s*(?&lt;kind&gt;used|left)\b" ignore-case="true"><get name="line"/></match>
+            </when>
+          </let>
+          <let name="next">
+            <cond>
+              <case>
+                <get name="percent"/>
+                <put><put><get name="found"/><s>pct</s><get name="percent" path="pct"/></put><s>kind</s><get name="percent" path="kind"/></put>
+              </case>
+              <case>
+                <and>
+                  <is-null><get name="found" path="reset"/></is-null>
+                  <test pattern="^\s*resets?\b.*$" ignore-case="true"><get name="line"/></test>
+                </and>
+                <put><get name="found"/><s>reset</s><trim><get name="line"/></trim></put>
+              </case>
+              <else><get name="found"/></else>
+            </cond>
+          </let>
+          <read-panel><get name="rows"/><add><get name="j"/><num>1</num></add><get name="end"/><get name="next"/></read-panel>
+        </do>
+      </if>
+    </fn>
+  </let>
+
+  <!-- Maps a /usage report without quota values to a user-facing error. -->
+  <let name="classify-failure">
+    <fn params="text">
+      <cond>
+        <case>
+          <has-marker><get name="text"/><get name="authentication-markers"/></has-marker>
+          <fail kind="sign-in">Claude Code is signed out or its login expired. Run `claude` and use /login.</fail>
+        </case>
+        <case>
+          <has-marker><get name="text"/><get name="rate-limit-markers"/></has-marker>
+          <fail>Claude's usage endpoint is rate limited right now; try again later.</fail>
+        </case>
+        <case>
+          <contains ignore-case="true"><get name="text"/><s>failed to load usage data</s></contains>
+          <fail>Claude Code could not load usage data; try again later.</fail>
+        </case>
+        <!-- Some subscriptions (e.g. Education or organization-managed) report no session or weekly quota. -->
+        <case>
+          <contains ignore-case="true"><replace pattern="\s+"><get name="text"/><s/></replace><s>currentlyusingyoursubscription</s></contains>
+          <fail>Claude did not report session or weekly limits for this subscription.</fail>
+        </case>
+        <else>
+          <let name="first-text"><first-line><get name="text"/></first-line></let>
+          <if>
+            <is-null><get name="first-text"/></is-null>
+            <fail>Claude printed an empty usage report.</fail>
+            <fail>Claude: <get name="first-text"/></fail>
+          </if>
+        </else>
+      </cond>
+    </fn>
+  </let>
+
+  <let name="parse-usage">
+    <fn params="output">
+      <let name="all-lines">
+        <for name="line"><lines><strip-ansi><get name="output"/></strip-ansi></lines><trim-end><get name="line"/></trim-end></for>
+      </let>
+      <!-- Usage insights below this header contain percentages that are not quotas. -->
+      <let name="insights">
+        <find-index>
+          <get name="all-lines"/>
+          <fn params="line">
+            <or>
+              <contains ignore-case="true"><get name="line"/><s>What's contributing</s></contains>
+              <contains ignore-case="true"><get name="line"/><s>What’s contributing</s></contains>
+            </or>
+          </fn>
+        </find-index>
+      </let>
+      <let name="rows">
+        <if><ge><get name="insights"/><num>0</num></ge><slice><get name="all-lines"/><num>0</num><get name="insights"/></slice><get name="all-lines"/></if>
+      </let>
+
+      <let name="windows">
+        <for name="line" index="i">
+          <get name="rows"/>
+          <let name="inline">
+            <match pattern="^\s*(?&lt;label&gt;Current [^:]+?)\s*:\s*(?&lt;pct&gt;\d+(?:\.\d+)?)\s*%\s*(?&lt;kind&gt;used|left)\b(?:\s*[·•|-]\s*(?&lt;reset&gt;.+?))?\s*$" ignore-case="true"><get name="line"/></match>
+          </let>
+          <let name="header">
+            <match pattern="^\s*(?&lt;label&gt;Current (?:session|week)[^:]*?)\s*:?\s*$" ignore-case="true"><get name="line"/></match>
+          </let>
+          <cond>
+            <case>
+              <get name="inline"/>
+              <make-window>
+                <get name="inline" path="label"/><get name="inline" path="pct"/><get name="inline" path="kind"/><get name="inline" path="reset"/>
+              </make-window>
+            </case>
+            <case>
+              <get name="header"/>
+              <let name="panel">
+                <read-panel>
+                  <get name="rows"/>
+                  <add><get name="i"/><num>1</num></add>
+                  <clamp><add><get name="i"/><num>5</num></add><num>0</num><len><get name="rows"/></len></clamp>
+                  <map/>
+                </read-panel>
+              </let>
+              <when>
+                <get name="panel" path="pct"/>
+                <make-window>
+                  <get name="header" path="label"/><get name="panel" path="pct"/><get name="panel" path="kind"/><get name="panel" path="reset"/>
+                </make-window>
+              </when>
+            </case>
+          </cond>
+        </for>
+      </let>
+
+      <if>
+        <gt><len><get name="windows"/></len><num>0</num></gt>
+        <get name="windows"/>
+        <classify-failure><join><get name="rows"/><s>&#10;</s></join></classify-failure>
+      </if>
+    </fn>
+  </let>
+
+  <fetch>
+    <let name="cli-version">
+      <try>
+        <claude-version/>
+        <catch kinds="not-found"><fail>Claude Code not found. Install it and run `claude` once to sign in.</fail></catch>
+      </try>
+    </let>
+    <when><is-null><get name="cli-version"/></is-null><fail>Could not determine the Claude Code version; skipping /usage.</fail></when>
+    <when>
+      <not><is-at-least><get name="cli-version"/><get name="min-version"/></is-at-least></not>
+      <fail>Claude Code <get name="cli-version"/> is too old for /usage; update to <get name="min-version"/> or later.</fail>
+    </when>
+
+    <!-- Check the local login first so a signed-out CLI never runs /usage. -->
+    <let name="auth-run"><claude-auth-status/></let>
+    <let name="auth"><parse-auth-status><get name="auth-run" path="stdout"/></parse-auth-status></let>
+    <when>
+      <and><get name="auth"/><not><get name="auth" path="logged-in"/></not></and>
+      <fail kind="sign-in">Claude Code is not signed in. Run `claude` and use /login.</fail>
+    </when>
+    <when>
+      <and><get name="auth"/><not><is-subscription><get name="auth"/></is-subscription></not></and>
+      <fail>Claude Code is signed in with <or><get name="auth" path="auth-method"/><get name="auth" path="api-provider"/><s>a non-subscription login</s></or>; plan usage is only available for claude.ai subscriptions.</fail>
+    </when>
+
+    <let name="usage"><claude-usage/></let>
+    <map>
+      <windows><parse-usage><str><get name="usage" path="stdout"/><s>&#10;</s><get name="usage" path="stderr"/></str></parse-usage></windows>
+      <account><get name="auth" path="email"/></account>
+      <plan><capitalize><get name="auth" path="subscription-type"/></capitalize></plan>
+    </map>
+  </fetch>
+</provider>

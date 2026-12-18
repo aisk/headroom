@@ -431,6 +431,9 @@
         <parse-time><s>2026-11-07T15:15:30</s></parse-time>
         <parse-time><num>1762528530.9</num></parse-time>
         <parse-time><s>1762528530</s></parse-time>
+        <parse-time><s>2026-11-07 15:15:30</s></parse-time>
+        <parse-time><s>2026-11-07</s></parse-time>
+        <parse-time><s>2026-02-30</s></parse-time>
         <parse-time><s>tomorrow</s></parse-time>
         <parse-time><null/></parse-time>
       </list>
@@ -438,7 +441,8 @@
     <expect>
       <list>
         <s>2026-11-07T15:15:30Z</s><s>2026-11-07T06:15:30Z</s><s>2026-11-07T15:15:30Z</s>
-        <s>2025-11-07T15:15:30Z</s><s>2025-11-07T15:15:30Z</s><null/><null/>
+        <s>2025-11-07T15:15:30Z</s><s>2025-11-07T15:15:30Z</s><s>2026-11-07T15:15:30Z</s><s>2026-11-07T00:00:00Z</s>
+        <null/><null/><null/>
       </list>
     </expect>
   </test>

@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Codex rate limits, from the CLI's own JSON-RPC server `codex app-server` (probe codex-usage), the same
+  channel the official IDE integrations use. The probe runs it read-only and starts no model turn.
+-->
+<provider id="codex" name="Codex" binary="codex">
+
+  <let name="default-limit-id"><s>codex</s></let>
+
+  <let name="authentication-markers">
+    <list>
+      <s>unauthorized</s><s>token expired</s><s>token_expired</s><s>invalid token</s><s>refresh token</s>
+      <s>not logged in</s><s>not signed in</s><s>codex login</s>
+    </list>
+  </let>
+
+  <let name="is-authentication-failure">
+    <fn params="message">
+      <or>
+        <test pattern="\b401\b"><get name="message"/></test>
+        <has-marker><get name="message"/><get name="authentication-markers"/></has-marker>
+      </or>
+    </fn>
+  </let>
+
+  <!-- Interprets the account/read result before rate limits are used. A failed or odd result is ignored:
+       account/read is optional and the rate limits decide. -->
+  <let name="check-account">
+    <fn params="result">
+      <when>
+        <is-map><get name="result"/></is-map>
+        <let name="account"><get name="result" path="account"/></let>
+        <cond>
+          <case>
+            <not><is-map><get name="account"/></is-map></not>
+            <when>
+              <eq><get name="result" path="requiresOpenaiAuth"/><true/></eq>
+              <fail kind="sign-in">Codex is not signed in. Run `codex login`.</fail>
+            </when>
+          </case>
+          <case>
+            <eq><lower><or><as-string><get name="account" path="type"/></as-string><s/></or></lower>apikey</eq>
+            <fail>Codex is signed in with an API key; ChatGPT plan limits are only available after `codex login` with ChatGPT.</fail>
+          </case>
+        </cond>
+      </when>
+    </fn>
+  </let>
+
+  <let name="window-label">
+    <fn params="minutes fallback-key">
+      <cond>
+        <case><is-null><get name="minutes"/></is-null><if><eq><get name="fallback-key"/>primary</eq>Session<s>Weekly</s></if></case>
+        <case><eq><get name="minutes"/><num>10080</num></eq>Weekly</case>
+        <case><eq><get name="minutes"/><num>1440</num></eq>Daily</case>
+        <case><eq><mod><get name="minutes"/><num>1440</num></mod><num>0</num></eq><str><div><get name="minutes"/><num>1440</num></div>-day</str></case>
+        <case><eq><mod><get name="minutes"/><num>60</num></mod><num>0</num></eq><str><div><get name="minutes"/><num>60</num></div>-hour</str></case>
+        <else><str><get name="minutes"/>-minute</str></else>
+      </cond>
+    </fn>
+  </let>
+
+  <!-- The primary and secondary windows of one limit. -->
+  <let name="limit-windows">
+    <fn params="limit group">
+      <for name="key">
+        <list><s>primary</s><s>secondary</s></list>
+        <let name="window"><at><get name="limit"/><get name="key"/></at></let>
+        <let name="used"><as-number><get name="window" path="usedPercent"/></as-number></let>
+        <when>
+          <and><is-map><get name="window"/></is-map><get name="used"/></and>
+          <let name="minutes">
+            <when><is-integer><get name="window" path="windowDurationMins"/></is-integer><get name="window" path="windowDurationMins"/></when>
+          </let>
+          <let name="resets"><get name="window" path="resetsAt"/></let>
+          <map>
+            <group><get name="group"/></group>
+            <label><window-label><get name="minutes"/><get name="key"/></window-label></label>
+            <used><clamp><get name="used"/><num>0</num><num>100</num></clamp></used>
+            <resets-at><when><is-integer><get name="resets"/></is-integer><parse-time><get name="resets"/></parse-time></when></resets-at>
+          </map>
+        </when>
+      </for>
+    </fn>
+  </let>
+
+  <let name="describe-credits">
+    <fn params="limit">
+      <let name="credits"><get name="limit" path="credits"/></let>
+      <when>
+        <is-map><get name="credits"/></is-map>
+        <cond>
+          <case><eq><get name="credits" path="unlimited"/><true/></eq>Credits: unlimited</case>
+          <case>
+            <eq><get name="credits" path="hasCredits"/><true/></eq>
+            <let name="balance"><get name="credits" path="balance"/></let>
+            <str>Credits: <if><or><is-string><get name="balance"/></is-string><is-null><get name="balance"/></is-null></or><get name="balance"/><to-json><get name="balance"/></to-json></if></str>
+          </case>
+        </cond>
+      </when>
+    </fn>
+  </let>
+
+  <let name="parse-limits">
+    <fn params="result account-result">
+      <when><not><is-map><get name="result"/></is-map></not><fail>Codex returned no rate limit data.</fail></when>
+      <let name="primary-limit"><as-map><get name="result" path="rateLimits"/></as-map></let>
+      <let name="primary-limit-id">
+        <or><as-string><get name="primary-limit" path="limitId"/></as-string><get name="default-limit-id"/></or>
+      </let>
+      <!-- Additional limits (e.g. model-specific pools) are grouped under their name, in document order. -->
+      <let name="by-id"><as-map><get name="result" path="rateLimitsByLimitId"/></as-map></let>
+      <let name="windows">
+        <concat>
+          <if><get name="primary-limit"/><limit-windows><get name="primary-limit"/><null/></limit-windows><list/></if>
+          <flatten>
+            <for name="limit-id">
+              <if><get name="by-id"/><keys><get name="by-id"/></keys><list/></if>
+              <let name="limit"><at><get name="by-id"/><get name="limit-id"/></at></let>
+              <when>
+                <and><ne><get name="limit-id"/><get name="primary-limit-id"/></ne><is-map><get name="limit"/></is-map></and>
+                <limit-windows>
+                  <get name="limit"/>
+                  <or><as-string><get name="limit" path="limitName"/></as-string><get name="limit-id"/></or>
+                </limit-windows>
+              </when>
+            </for>
+          </flatten>
+        </concat>
+      </let>
+      <when><eq><len><get name="windows"/></len><num>0</num></eq><fail>Codex reported no usage windows for this account.</fail></when>
+
+      <let name="account"><get name="account-result" path="account"/></let>
+      <let name="limit-plan"><as-string><get name="primary-limit" path="planType"/></as-string></let>
+      <let name="plan">
+        <if>
+          <and><get name="limit-plan"/><ne><trim><get name="limit-plan"/></trim><s/></ne></and>
+          <get name="limit-plan"/>
+          <as-string><get name="account" path="planType"/></as-string>
+        </if>
+      </let>
+      <map>
+        <windows><get name="windows"/></windows>
+        <account><as-string><get name="account" path="email"/></as-string></account>
+        <plan><capitalize><get name="plan"/></capitalize></plan>
+        <note><when><get name="primary-limit"/><describe-credits><get name="primary-limit"/></describe-credits></when></note>
+      </map>
+    </fn>
+  </let>
+
+  <fetch>
+    <let name="usage">
+      <try>
+        <codex-usage/>
+        <catch kinds="not-found"><fail>Codex CLI not found. Install it and run `codex login`.</fail></catch>
+      </try>
+    </let>
+    <check-account><get name="usage" path="account"/></check-account>
+
+    <let name="limits-error"><get name="usage" path="rate-limits-error"/></let>
+    <when>
+      <get name="limits-error"/>
+      <when>
+        <and>
+          <eq><get name="limits-error" path="kind"/>rpc</eq>
+          <is-authentication-failure><get name="limits-error" path="message"/></is-authentication-failure>
+        </and>
+        <fail kind="sign-in">Codex login expired or is invalid. Run `codex login`.</fail>
+      </when>
+      <raise><get name="limits-error"/></raise>
+    </when>
+
+    <parse-limits><get name="usage" path="rate-limits"/><get name="usage" path="account"/></parse-limits>
+  </fetch>
+</provider>

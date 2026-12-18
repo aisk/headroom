@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Antigravity quota, from the official non-interactive report `agy -p /usage` in JSON form (probe agy-usage).
+  The report is a local command, so no model prompt is sent. The probe disables self-updates and browser
+  sign-in. Raw CLI output is never shown: it can contain account URLs, proxy details or local paths.
+-->
+<provider id="antigravity" name="Antigravity" binary="agy" override-env="ANTIGRAVITY_CLI_PATH" pause-when-signed-out="true">
+
+  <!-- Non-interactive usage reports were introduced in agy 1.1.11; older builds would treat /usage as a prompt. -->
+  <let name="min-version"><s>1.1.11</s></let>
+
+  <!-- A blocking login prompt or an explicit logout. A transient "not signed in" line alone is not enough
+       evidence, because agy prints it briefly before silently refreshing an existing login. -->
+  <let name="sign-in-markers">
+    <list>
+      <s>not logged in</s><s>not signed in</s><s>unauthenticated</s><s>authentication required</s><s>login required</s>
+      <s>please log in</s><s>please sign in</s><s>sign in required</s><s>sign-in required</s>
+    </list>
+  </let>
+
+  <let name="eligibility-markers">
+    <list>
+      <s>eligibility check failed</s><s>not eligible</s><s>does not support google tos</s>
+      <s>unsupported country</s><s>unsupported region</s>
+    </list>
+  </let>
+
+  <let name="is-auth-prompt">
+    <fn params="text">
+      <or>
+        <test pattern="select\s+login\s+method\s*:?" ignore-case="true"><get name="text"/></test>
+        <test pattern="you\s+are\s+not\s+logged\s+into\s+antigravity" ignore-case="true"><get name="text"/></test>
+        <test pattern="keyring\s*auth\s*:\s*timed\s+out\b" ignore-case="true"><get name="text"/></test>
+        <has-marker><get name="text"/><get name="sign-in-markers"/></has-marker>
+      </or>
+    </fn>
+  </let>
+
+  <let name="is-network-failure">
+    <fn params="text">
+      <or>
+        <test pattern="\beof\b|\btimed out\b|\btimeout\b|\bdeadline exceeded\b|\bi/o timeout\b" ignore-case="true"><get name="text"/></test>
+        <test pattern="\bno such host\b|\bdns\b|\bconnection refused\b|\bconnection reset\b" ignore-case="true"><get name="text"/></test>
+        <test pattern="\bnetwork is unreachable\b|\bunreachable\b|\bproxy\b|\bcertificate\b|\btls\b|\bssl\b" ignore-case="true"><get name="text"/></test>
+        <test pattern="get &quot;http|post &quot;http" ignore-case="true"><get name="text"/></test>
+      </or>
+    </fn>
+  </let>
+
+  <!-- Maps a failed report to a fixed message, or null when the output matches no known failure. -->
+  <let name="classify-failure">
+    <fn params="code text">
+      <cond>
+        <case>
+          <is-auth-prompt><get name="text"/></is-auth-prompt>
+          <map>
+            <kind>sign-in</kind>
+            <message>Antigravity is not signed in. Run `agy` in a terminal to sign in, then refresh.</message>
+          </map>
+        </case>
+        <case>
+          <has-marker><get name="text"/><get name="eligibility-markers"/></has-marker>
+          <map>
+            <kind>general</kind>
+            <message>
+              <if>
+                <is-network-failure><get name="text"/></is-network-failure>
+                <str>agy exited <get name="code"/>; the eligibility check failed on a network request (check network or proxy settings).</str>
+                <str>agy exited <get name="code"/>; the account is not eligible for Antigravity.</str>
+              </if>
+            </message>
+          </map>
+        </case>
+        <case>
+          <is-network-failure><get name="text"/></is-network-failure>
+          <map>
+            <kind>general</kind>
+            <message><str>agy exited <get name="code"/>; a network request failed (check network or proxy settings).</str></message>
+          </map>
+        </case>
+      </cond>
+    </fn>
+  </let>
+
+  <!-- A JSON field as text for classification: strings as they are, other values as JSON. -->
+  <let name="field-text">
+    <fn params="value">
+      <cond>
+        <case><is-null><get name="value"/></is-null><s/></case>
+        <case><is-string><get name="value"/></is-string><get name="value"/></case>
+        <else><to-json><get name="value"/></to-json></else>
+      </cond>
+    </fn>
+  </let>
+
+  <let name="window-label">
+    <fn params="window name">
+      <let name="key"><if><is-string><get name="window"/></is-string><lower><get name="window"/></lower></if></let>
+      <cond>
+        <case><eq><get name="key"/>weekly</eq>Weekly</case>
+        <case><eq><get name="key"/>5h</eq>5-hour</case>
+        <case><eq><get name="key"/>daily</eq>Daily</case>
+        <else><or><as-string><get name="name"/></as-string><as-string><get name="window"/></as-string><s>Limit</s></or></else>
+      </cond>
+    </fn>
+  </let>
+
+  <let name="bucket-window">
+    <fn params="group-name bucket">
+      <let name="remaining"><as-number><get name="bucket" path="remaining_fraction"/></as-number></let>
+      <when>
+        <not><is-null><get name="remaining"/></is-null></not>
+        <let name="reset-text"><as-string><get name="bucket" path="reset_time"/></as-string></let>
+        <let name="resets-at"><parse-time><get name="reset-text"/></parse-time></let>
+        <map>
+          <group><get name="group-name"/></group>
+          <label><window-label><get name="bucket" path="window"/><get name="bucket" path="name"/></window-label></label>
+          <used><clamp><mul><sub><num>1</num><get name="remaining"/></sub><num>100</num></mul><num>0</num><num>100</num></clamp></used>
+          <resets-at><get name="resets-at"/></resets-at>
+          <reset-text><if><is-null><get name="resets-at"/></is-null><get name="reset-text"/></if></reset-text>
+        </map>
+      </when>
+    </fn>
+  </let>
+
+  <let name="parse-report">
+    <fn params="text code stderr">
+      <let name="report">
+        <try>
+          <json-parse><get name="text"/></json-parse>
+          <catch><fail>agy returned an unreadable usage report.</fail></catch>
+        </try>
+      </let>
+      <when><not><is-map><get name="report"/></is-map></not><fail>agy returned an empty usage report.</fail></when>
+
+      <let name="status"><as-string><get name="report" path="status"/></as-string></let>
+      <when>
+        <not><and><get name="status"/><eq><lower><get name="status"/></lower>success</eq></and></not>
+        <!-- The detail can contain account information, so it is only used for classification. -->
+        <let name="detail">
+          <str>
+            <field-text><get name="report" path="error"/></field-text><s>&#10;</s>
+            <field-text><get name="report" path="response"/></field-text><s>&#10;</s>
+            <get name="stderr"/>
+          </str>
+        </let>
+        <let name="failure"><classify-failure><get name="code"/><get name="detail"/></classify-failure></let>
+        <when><get name="failure"/><raise><get name="failure"/></raise></when>
+        <fail>agy usage report failed (<or><get name="status"/><s>unknown status</s></or>).</fail>
+      </when>
+
+      <let name="groups"><get name="report" path="command.data.groups"/></let>
+      <when>
+        <not><and><eq><get name="report" path="command.name"/>usage</eq><is-list><get name="groups"/></is-list></and></not>
+        <fail>agy did not return a usage report.</fail>
+      </when>
+
+      <let name="windows">
+        <flatten>
+          <for name="group">
+            <get name="groups"/>
+            <when>
+              <is-map><get name="group"/></is-map>
+              <let name="group-name"><as-string><get name="group" path="name"/></as-string></let>
+              <for name="bucket">
+                <as-list><get name="group" path="buckets"/></as-list>
+                <when><is-map><get name="bucket"/></is-map><bucket-window><get name="group-name"/><get name="bucket"/></bucket-window></when>
+              </for>
+            </when>
+          </for>
+        </flatten>
+      </let>
+      <when><eq><len><get name="windows"/></len><num>0</num></eq><fail>agy reported no quota buckets for this account.</fail></when>
+      <map><windows><get name="windows"/></windows></map>
+    </fn>
+  </let>
+
+  <fetch>
+    <let name="cli-version">
+      <try>
+        <agy-version/>
+        <catch kinds="not-found"><fail>agy CLI not found. Install Antigravity CLI and run `agy` once to sign in.</fail></catch>
+      </try>
+    </let>
+    <when><is-null><get name="cli-version"/></is-null><fail>Could not determine the agy version; skipping the usage report.</fail></when>
+    <when>
+      <lt><version-compare><get name="cli-version"/><get name="min-version"/></version-compare><num>0</num></lt>
+      <fail>agy <get name="cli-version"/> is too old for usage reports; update to <get name="min-version"/> or later.</fail>
+    </when>
+
+    <let name="run"><agy-usage/></let>
+    <let name="json"><extract-json-object><get name="run" path="stdout"/></extract-json-object></let>
+    <when>
+      <is-null><get name="json"/></is-null>
+      <let name="failure">
+        <classify-failure>
+          <get name="run" path="code"/>
+          <str><get name="run" path="stdout"/><s>&#10;</s><get name="run" path="stderr"/></str>
+        </classify-failure>
+      </let>
+      <when><get name="failure"/><raise><get name="failure"/></raise></when>
+      <fail>agy exited <get name="run" path="code"/> without a usage report.</fail>
+    </when>
+    <parse-report><get name="json"/><get name="run" path="code"/><get name="run" path="stderr"/></parse-report>
+  </fetch>
+</provider>

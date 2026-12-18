@@ -28,7 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settings = settingsStore.load()
         monitor = UsageMonitor(providers: [
-            AntigravityUsageProvider(), ClaudeUsageProvider(), CodexUsageProvider(), scriptProvider("grok"),
+            scriptProvider("antigravity", fallback: AntigravityUsageProvider()),
+            scriptProvider("claude", fallback: ClaudeUsageProvider()),
+            scriptProvider("codex", fallback: CodexUsageProvider()),
+            scriptProvider("grok", fallback: GrokUsageProvider()),
         ])
         model = MainViewModel(monitor: monitor)
         statusItem = StatusItemController(model: model)
@@ -56,14 +59,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A provider implemented by a bundled script (`core/providers/<id>.xml`).
-    private func scriptProvider(_ id: String) -> any UsageProvider {
+    private func scriptProvider(_ id: String, fallback: any UsageProvider) -> any UsageProvider {
         switch ScriptCatalog.loadProvidersBlocking([id]) {
         case .success(let providers):
             return providers[0]
         case .failure(let error):
             // A broken bundle is a build bug; fall back to the native provider so the app keeps working.
             NSLog("Headroom: could not load the \(id) script: \(error)")
-            return GrokUsageProvider()
+            return fallback
         }
     }
 

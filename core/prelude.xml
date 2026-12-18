@@ -32,4 +32,23 @@
     </fn>
   </let>
 
+  <!-- The outermost {...} of output that may have log lines around a JSON object, or null. -->
+  <let name="extract-json-object">
+    <fn params="text">
+      <let name="start"><index-of><get name="text"/><s>{</s></index-of></let>
+      <let name="end"><last-index-of><get name="text"/><s>}</s></last-index-of></let>
+      <when>
+        <and><ge><get name="start"/><num>0</num></ge><gt><get name="end"/><get name="start"/></gt></and>
+        <slice><get name="text"/><get name="start"/><add><get name="end"/><num>1</num></add></slice>
+      </when>
+    </fn>
+  </let>
+
+  <!-- Whether version is known and at least minimum. -->
+  <let name="is-at-least">
+    <fn params="found minimum">
+      <and><get name="found"/><ge><version-compare><get name="found"/><get name="minimum"/></version-compare><num>0</num></ge></and>
+    </fn>
+  </let>
+
 </module>

@@ -138,4 +138,8 @@
     <probe name="grok-version"><s>1.9.3</s></probe>
     <error kind="general" message="Grok CLI 1.9.3 is too old for usage reports; run `grok update` to get 2.0.0 or later."/>
   </test>
+  <test name="a missing CLI gets install instructions">
+    <probe name="grok-version"><fail kind="not-found">not found.</fail></probe>
+    <error kind="general" message="Grok CLI not found. Install Grok Build and run `grok login`."/>
+  </test>
 </provider-tests>
