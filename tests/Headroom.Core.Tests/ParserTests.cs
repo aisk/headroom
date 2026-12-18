@@ -92,49 +92,82 @@ public class CodexRateLimitParserTests
     }
 }
 
-public class GrokBillingParserTests
+public class GrokUsageParserTests
 {
     [Fact]
-    public void FreePlanWithoutPercentageReportsNoWindows()
+    public void ParsesUsageReport()
     {
-        var result = JsonNode.Parse("""
-            {"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-29T00:00:00+00:00","end":"2026-11-05T00:00:00+00:00"},
-              "onDemandCap":{"val":0},"onDemandUsed":{"val":0},"prepaidBalance":{"val":0},"isUnifiedBillingUser":true},
-             "subscription_tier":"Free"}
-            """);
+        const string report = """
+            {"status":"ok","plan":"Premium","period":"weekly","usedPercent":27.583965330444205,"resetsAt":"2026-12-20T20:40:39Z",
+             "payAsYouGo":{"mode":"unlimited","usedCents":0},"partialFailure":null}
+            """;
 
-        var snapshot = GrokBillingParser.Parse(result, DateTimeOffset.UnixEpoch);
-
-        Assert.Empty(snapshot.Windows);
-        Assert.Equal("Free", snapshot.Plan);
-        Assert.Contains("does not report a usage percentage", snapshot.Note);
-    }
-
-    [Fact]
-    public void UsesCreditPercentageAndPrepaidBalance()
-    {
-        var result = JsonNode.Parse("""
-            {"config":{"creditUsagePercent":37.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-11-05T00:00:00Z"},
-              "prepaidBalance":{"val":"1250"}},"subscription_tier":"SuperGrok"}
-            """);
-
-        var snapshot = GrokBillingParser.Parse(result, DateTimeOffset.UnixEpoch);
+        var snapshot = GrokUsageParser.Parse(report, DateTimeOffset.UnixEpoch);
 
         var window = Assert.Single(snapshot.Windows);
         Assert.Equal("Weekly", window.Label);
-        Assert.Equal(37.5, window.UsedPercent);
-        Assert.Equal(new DateTimeOffset(2026, 11, 5, 0, 0, 0, TimeSpan.Zero), window.ResetsAt);
-        Assert.Equal("Prepaid balance: $12.50", snapshot.Note);
+        Assert.Equal(27.58, window.UsedPercent, precision: 2);
+        Assert.Equal(new DateTimeOffset(2026, 12, 20, 20, 40, 39, TimeSpan.Zero), window.ResetsAt);
+        Assert.Equal("Premium", snapshot.Plan);
+        Assert.Null(snapshot.Note);
     }
 
     [Fact]
-    public void FallsBackToOnDemandSpend()
+    public void MissingPeriodUsesGenericLabel()
     {
-        var result = JsonNode.Parse("""{"config":{"onDemandCap":{"val":2000},"onDemandUsed":{"val":500}}}""");
+        const string report = """{"status":"ok","plan":"Free","period":null,"usedPercent":0.0,"resetsAt":"2027-01-16T17:38:20Z"}""";
 
-        var snapshot = GrokBillingParser.Parse(result, DateTimeOffset.UnixEpoch);
+        var window = Assert.Single(GrokUsageParser.Parse(report, DateTimeOffset.UnixEpoch).Windows);
 
-        Assert.Equal(25, Assert.Single(snapshot.Windows).UsedPercent);
+        Assert.Equal("Usage", window.Label);
+        Assert.Equal(0, window.UsedPercent);
+    }
+
+    [Fact]
+    public void PartialFailureIsNoted()
+    {
+        const string report = """{"status":"ok","period":"weekly","usedPercent":10,"partialFailure":"pay-as-you-go unavailable"}""";
+
+        var snapshot = GrokUsageParser.Parse(report, DateTimeOffset.UnixEpoch);
+
+        Assert.Equal("Some Grok usage information could not be retrieved: pay-as-you-go unavailable", snapshot.Note);
+    }
+
+    [Fact]
+    public void TeamManagedUsageHasNoWindows()
+    {
+        var snapshot = GrokUsageParser.Parse("Usage limits are managed by your team.\n", DateTimeOffset.UnixEpoch);
+
+        Assert.Empty(snapshot.Windows);
+        Assert.Equal("Usage limits are managed by your team.", snapshot.Note);
+    }
+
+    [Fact]
+    public void SignedOutRequiresSignIn()
+    {
+        var error = Assert.Throws<UsageProviderException>(() =>
+            GrokUsageParser.Parse("", DateTimeOffset.UnixEpoch, exitCode: 1, stderr: "Error: Not signed in."));
+
+        Assert.Equal(UsageErrorKind.SignInRequired, error.Kind);
+    }
+
+    [Fact]
+    public void FailedRunReportsFirstLine()
+    {
+        var error = Assert.Throws<UsageProviderException>(() => GrokUsageParser.Parse(
+            "", DateTimeOffset.UnixEpoch, exitCode: 1, stderr: "The background service is too old for the shell route.\nRestart it."));
+
+        Assert.Equal(UsageErrorKind.General, error.Kind);
+        Assert.Equal("Grok usage failed: The background service is too old for the shell route.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("invalid JSON")]
+    [InlineData("""{"status":"error"}""")]
+    [InlineData("""{"status":"ok","usedPercent":"n/a"}""")]
+    public void InvalidReportsAreRejected(string report)
+    {
+        Assert.Throws<UsageProviderException>(() => GrokUsageParser.Parse(report, DateTimeOffset.UnixEpoch));
     }
 }
 
@@ -202,100 +235,5 @@ public class ClaudeUsageParserTests
     {
         Assert.Throws<UsageProviderException>(() =>
             ClaudeUsageParser.Parse("What's contributing to your usage?\n  54% used by skills", Now));
-    }
-}
-
-public class GrokUsageJsonParserTests
-{
-    [Fact]
-    public void ParsesPoolAndPayAsYouGoWithoutScalingPercent()
-    {
-        var result = JsonNode.Parse("""{"status":"ok","plan":"Ultra","period":"weekly","usedPercent":0.42,"resetsAt":"2026-06-08T00:00:00Z","payAsYouGo":{"mode":"limited","usedCents":1250,"limitCents":5000}}""")!.AsObject();
-        var snapshot = GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch);
-        Assert.Equal("Ultra", snapshot.Plan);
-        Assert.Equal(2, snapshot.Windows.Count);
-        Assert.Equal("Weekly", snapshot.Windows[0].Label);
-        Assert.Equal(0.42, snapshot.Windows[0].UsedPercent);
-        Assert.Equal(DateTimeOffset.Parse("2026-06-08T00:00:00Z"), snapshot.Windows[0].ResetsAt);
-        Assert.Equal(25, snapshot.Windows[1].UsedPercent);
-    }
-
-    [Fact]
-    public void ParsesMillisecondsAndIgnoresDisabledPayAsYouGo()
-    {
-        var result = JsonNode.Parse("""{"status":"ok","period":"monthly","usedPercent":64.5,"resetsAtMs":1767830400000,"payAsYouGo":{"mode":"disabled","usedCents":1,"limitCents":2}}""")!.AsObject();
-        var window = Assert.Single(GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch).Windows);
-        Assert.Equal("Monthly", window.Label);
-        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1767830400000), window.ResetsAt);
-    }
-
-    [Fact]
-    public void SignedOutIsSignInRequired()
-    {
-        var result = JsonNode.Parse("""{"status":"not_signed_in"}""")!.AsObject();
-        var error = Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() => GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch));
-        Assert.Equal(Headroom.Core.Usage.UsageErrorKind.SignInRequired, error.Kind);
-    }
-
-    [Fact]
-    public void MissingUsageDoesNotInventPercentage()
-    {
-        var result = JsonNode.Parse("""{"status":"ok","usedPercent":null,"payAsYouGo":{"mode":"limited","limitCents":5000}}""")!.AsObject();
-        var snapshot = GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch);
-        Assert.Empty(snapshot.Windows);
-        Assert.NotNull(snapshot.Note);
-    }
-}
-
-public class GrokCliResponseTests
-{
-    [Theory]
-    [InlineData("grok 1.0.0", false)]
-    [InlineData("2.0.0", true)]
-    [InlineData("grok 3.1.2", true)]
-    public void SelectsProtocolFromVersion(string version, bool modern)
-    {
-        Assert.Equal(modern, GrokCliResponse.IsModern(new(0, version, "")));
-    }
-
-    [Theory]
-    [InlineData(0, "unknown")]
-    [InlineData(1, "2.0.0")]
-    public void UnknownVersionDoesNotGuessClassic(int exitCode, string output)
-    {
-        Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() => GrokCliResponse.IsModern(new(exitCode, output, "")));
-    }
-
-    [Fact]
-    public void ModernSignedOutStderrRequiresSignIn()
-    {
-        var error = Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() =>
-            GrokCliResponse.ParseUsage(new(1, "", "Error: Not signed in."), DateTimeOffset.UnixEpoch));
-        Assert.Equal(Headroom.Core.Usage.UsageErrorKind.SignInRequired, error.Kind);
-    }
-
-    [Fact]
-    public void TeamManagedPlainTextIsReported()
-    {
-        var snapshot = GrokCliResponse.ParseUsage(new(0, "Usage is managed by your team.", ""), DateTimeOffset.UnixEpoch);
-        Assert.Empty(snapshot.Windows);
-        Assert.Contains("managed", snapshot.Note);
-    }
-
-    [Fact]
-    public void ModernFailureIsNotMaskedByJson()
-    {
-        var error = Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() =>
-            GrokCliResponse.ParseUsage(new(1, "{\"status\":\"ok\"}", "Error: service unavailable"), DateTimeOffset.UnixEpoch));
-        Assert.Contains("service unavailable", error.Message);
-    }
-
-    [Theory]
-    [InlineData("unexpected text")]
-    [InlineData("{invalid")]
-    public void UnexpectedModernResponseIsAnError(string output)
-    {
-        Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() =>
-            GrokCliResponse.ParseUsage(new(0, output, ""), DateTimeOffset.UnixEpoch));
     }
 }

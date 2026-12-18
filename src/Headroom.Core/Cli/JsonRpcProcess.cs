@@ -19,7 +19,7 @@ public sealed class JsonRpcErrorException(string method, int code, string messag
 
 /// <summary>
 /// A CLI child process speaking newline-delimited JSON-RPC 2.0 over stdin/stdout
-/// (used by <c>codex app-server</c> and <c>grok agent stdio</c>).
+/// (used by <c>codex app-server</c>).
 /// </summary>
 public sealed class JsonRpcProcess : IAsyncDisposable
 {
