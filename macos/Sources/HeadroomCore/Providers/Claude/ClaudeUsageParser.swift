@@ -164,9 +164,9 @@ public enum ClaudeResetParser {
 
     private static let timeOnlyFormats = ["h:mma", "ha", "H:mm"]
 
-    public static func tryParse(_ text: String, now: Date) -> Date? {
+    public static func tryParse(_ text: String, now: Date, localTimeZone: TimeZone = .current) -> Date? {
         var value = resetPrefix.replace(in: text.trimmingCharacters(in: .whitespaces), with: "")
-        var zone = TimeZone.current
+        var zone = localTimeZone
         if let match = timeZoneSuffix.firstMatch(in: value) {
             if let identifier = match.group("tz"), let found = TimeZone(identifier: identifier) {
                 zone = found

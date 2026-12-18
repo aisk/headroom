@@ -27,6 +27,10 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp "$BIN_DIR/Headroom" "$APP/Contents/MacOS/Headroom"
 cp Sources/Headroom/Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+# Provider scripts are loaded only from inside the signed bundle (core/SPEC.md §1.1).
+mkdir -p "$APP/Contents/Resources/core/providers"
+cp ../core/prelude.xml "$APP/Contents/Resources/core/prelude.xml"
+cp ../core/providers/*.xml "$APP/Contents/Resources/core/providers/"
 sed -e "s/\$(BUNDLE_ID)/$BUNDLE_ID/" -e "s/\$(VERSION)/$VERSION/" -e "s/\$(BUILD)/$BUILD/" \
     Sources/Headroom/Resources/Info.plist > "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null

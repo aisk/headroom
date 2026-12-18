@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settings = settingsStore.load()
         monitor = UsageMonitor(providers: [
-            AntigravityUsageProvider(), ClaudeUsageProvider(), CodexUsageProvider(), GrokUsageProvider(),
+            AntigravityUsageProvider(), ClaudeUsageProvider(), CodexUsageProvider(), scriptProvider("grok"),
         ])
         model = MainViewModel(monitor: monitor)
         statusItem = StatusItemController(model: model)
@@ -52,6 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A launch by the user shows the panel right away; a login launch stays in the menu bar.
         if !LaunchAtLogin.isLoginLaunch() {
             DispatchQueue.main.async { self.statusItem.showPanel() }
+        }
+    }
+
+    /// A provider implemented by a bundled script (`core/providers/<id>.xml`).
+    private func scriptProvider(_ id: String) -> any UsageProvider {
+        switch ScriptCatalog.loadProvidersBlocking([id]) {
+        case .success(let providers):
+            return providers[0]
+        case .failure(let error):
+            // A broken bundle is a build bug; fall back to the native provider so the app keeps working.
+            NSLog("Headroom: could not load the \(id) script: \(error)")
+            return GrokUsageProvider()
         }
     }
 
