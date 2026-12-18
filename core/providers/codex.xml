@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="../../lang/headroom-script.xsd"?>
 <!--
   Codex rate limits, from the CLI's own JSON-RPC server `codex app-server` (probe codex-usage), the same
   channel the official IDE integrations use. The probe runs it read-only and starts no model turn.

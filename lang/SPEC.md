@@ -6,6 +6,8 @@ The language is expression oriented, lexically scoped and has first-class closur
 
 This document is the contract every interpreter follows; `conformance/` holds the tests every interpreter must pass. Interpreters exist in Swift (macOS), Python (CLI) and, later, C# (Windows). A host's own functions, document rules and policies form a **profile**, specified separately; Headroom's is [`../core/PROFILE.md`](../core/PROFILE.md).
 
+[`headroom-script.xsd`](headroom-script.xsd) is an XML Schema for editors and `xmllint`. It catches structural mistakes (unknown attributes, malformed `<num>`, a `<let>` without a name) but not everything this document requires; where the two differ, this document wins. A module can point editors to it with `<?xml-model href="…/headroom-script.xsd"?>` before its root; processing instructions are ignored when it runs.
+
 Language version: **1**.
 
 ## 1. Documents

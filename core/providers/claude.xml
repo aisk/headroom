@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="../../lang/headroom-script.xsd"?>
 <!--
   Claude subscription usage, from Claude Code's built-in /usage command run non-interactively
   (probes claude-auth-status and claude-usage). /usage is a local slash command, so it sends no model prompt.

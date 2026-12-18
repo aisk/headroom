@@ -1,0 +1,302 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="unqualified">
+  <xs:annotation>
+    <xs:documentation>
+      XML Schema 1.0 for Headroom Script modules (SPEC.md), for editors and xmllint:
+
+        xmllint --noout --schema lang/headroom-script.xsd core/providers/*.xml
+
+      Editors find it through a processing instruction before the root of a module:
+
+        &lt;?xml-model href="../../lang/headroom-script.xsd"?&gt;
+
+      It checks the module structure, the attributes of special forms and built-in functions, num and s,
+      and the children of cond. Any other element is a call to a function the schema does not know
+      (prelude or host functions) and is accepted as is. It does not count arguments, because text between
+      elements is an argument too, and it does not check names or scope: the interpreter does that when it
+      loads a module. A map key named like a special form or built-in function is checked as one.
+
+      Keep it in step with SPEC.md when special forms or built-in functions change.
+    </xs:documentation>
+  </xs:annotation>
+
+  <!-- A block: text literals and expressions in any order. -->
+  <xs:complexType name="block" mixed="true">
+    <xs:sequence>
+      <xs:any namespace="##local" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="empty"/>
+
+  <xs:simpleType name="bool">
+    <xs:restriction base="xs:token">
+      <xs:enumeration value="true"/>
+      <xs:enumeration value="false"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="name">
+    <xs:restriction base="xs:token">
+      <xs:minLength value="1"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- 1.2 Modules -->
+  <xs:element name="module">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element ref="let" minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="lang" use="required">
+        <xs:simpleType>
+          <xs:restriction base="xs:token">
+            <xs:enumeration value="1"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+      <xs:attribute name="profile">
+        <xs:simpleType>
+          <xs:restriction base="xs:token">
+            <xs:pattern value="[^/\s]+/[0-9]+"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:attribute>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- 4. Special forms -->
+  <xs:element name="s" type="xs:string"/>
+  <xs:element name="num">
+    <xs:simpleType>
+      <xs:restriction base="xs:token">
+        <xs:pattern value="[+\-]?[0-9]+(\.[0-9]+)?([eE][+\-]?[0-9]+)?"/>
+      </xs:restriction>
+    </xs:simpleType>
+  </xs:element>
+  <xs:element name="true" type="empty"/>
+  <xs:element name="false" type="empty"/>
+  <xs:element name="null" type="empty"/>
+  <xs:element name="list" type="block"/>
+  <xs:element name="map" type="block"/>
+  <xs:element name="do" type="block"/>
+  <xs:element name="call" type="block"/>
+  <xs:element name="if" type="block"/>
+  <xs:element name="when" type="block"/>
+  <xs:element name="and" type="block"/>
+  <xs:element name="or" type="block"/>
+  <xs:element name="raise" type="block"/>
+  <xs:element name="try" type="block"/>
+  <xs:element name="get">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="name" type="name" use="required"/>
+          <xs:attribute name="path" type="xs:string"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="let">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="name" type="name" use="required"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="fn">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="params" type="xs:string"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="for">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="name" type="name" use="required"/>
+          <xs:attribute name="index" type="name"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="fail">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="kind" type="name"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="cond">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="case" type="block" minOccurs="0" maxOccurs="unbounded"/>
+        <xs:element name="else" type="block" minOccurs="0"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+  <!-- Inside <try>, after the leading block. Their order is checked by the interpreter. -->
+  <xs:element name="catch">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="name" type="name"/>
+          <xs:attribute name="kinds" type="xs:string"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="finally" type="block"/>
+
+  <!-- 5. Standard library -->
+  <xs:element name="eq" type="block"/>
+  <xs:element name="ne" type="block"/>
+  <xs:element name="lt" type="block"/>
+  <xs:element name="le" type="block"/>
+  <xs:element name="gt" type="block"/>
+  <xs:element name="ge" type="block"/>
+  <xs:element name="not" type="block"/>
+  <xs:element name="add" type="block"/>
+  <xs:element name="sub" type="block"/>
+  <xs:element name="mul" type="block"/>
+  <xs:element name="div" type="block"/>
+  <xs:element name="mod" type="block"/>
+  <xs:element name="min" type="block"/>
+  <xs:element name="max" type="block"/>
+  <xs:element name="abs" type="block"/>
+  <xs:element name="floor" type="block"/>
+  <xs:element name="ceil" type="block"/>
+  <xs:element name="round" type="block"/>
+  <xs:element name="clamp" type="block"/>
+  <xs:element name="is-integer" type="block"/>
+  <xs:element name="is-null" type="block"/>
+  <xs:element name="is-bool" type="block"/>
+  <xs:element name="is-number" type="block"/>
+  <xs:element name="is-string" type="block"/>
+  <xs:element name="is-list" type="block"/>
+  <xs:element name="is-map" type="block"/>
+  <xs:element name="is-fn" type="block"/>
+  <xs:element name="len" type="block"/>
+  <xs:element name="at" type="block"/>
+  <xs:element name="has-key" type="block"/>
+  <xs:element name="put" type="block"/>
+  <xs:element name="remove" type="block"/>
+  <xs:element name="keys" type="block"/>
+  <xs:element name="values" type="block"/>
+  <xs:element name="merge" type="block"/>
+  <xs:element name="append" type="block"/>
+  <xs:element name="concat" type="block"/>
+  <xs:element name="flatten" type="block"/>
+  <xs:element name="range" type="block"/>
+  <xs:element name="first" type="block"/>
+  <xs:element name="last" type="block"/>
+  <xs:element name="slice" type="block"/>
+  <xs:element name="index-of" type="block"/>
+  <xs:element name="last-index-of" type="block"/>
+  <xs:element name="sort" type="block"/>
+  <xs:element name="sort-by" type="block"/>
+  <xs:element name="any" type="block"/>
+  <xs:element name="all" type="block"/>
+  <xs:element name="find" type="block"/>
+  <xs:element name="find-index" type="block"/>
+  <xs:element name="fold" type="block"/>
+  <xs:element name="str" type="block"/>
+  <xs:element name="contains">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="ignore-case" type="bool"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="starts-with">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="ignore-case" type="bool"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="ends-with">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="ignore-case" type="bool"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="lower" type="block"/>
+  <xs:element name="upper" type="block"/>
+  <xs:element name="capitalize" type="block"/>
+  <xs:element name="trim" type="block"/>
+  <xs:element name="trim-end" type="block"/>
+  <xs:element name="lines" type="block"/>
+  <xs:element name="split" type="block"/>
+  <xs:element name="join" type="block"/>
+  <xs:element name="strip-ansi" type="block"/>
+  <xs:element name="to-number" type="block"/>
+  <xs:element name="to-fixed" type="block"/>
+  <xs:element name="to-json" type="block"/>
+  <xs:element name="json-parse" type="block"/>
+  <xs:element name="test">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="dotall" type="bool"/>
+          <xs:attribute name="ignore-case" type="bool"/>
+          <xs:attribute name="multiline" type="bool"/>
+          <xs:attribute name="pattern" type="xs:string" use="required"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="match">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="dotall" type="bool"/>
+          <xs:attribute name="ignore-case" type="bool"/>
+          <xs:attribute name="multiline" type="bool"/>
+          <xs:attribute name="pattern" type="xs:string" use="required"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="scan">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="dotall" type="bool"/>
+          <xs:attribute name="ignore-case" type="bool"/>
+          <xs:attribute name="multiline" type="bool"/>
+          <xs:attribute name="pattern" type="xs:string" use="required"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="replace">
+    <xs:complexType mixed="true">
+      <xs:complexContent>
+        <xs:extension base="block">
+          <xs:attribute name="dotall" type="bool"/>
+          <xs:attribute name="ignore-case" type="bool"/>
+          <xs:attribute name="multiline" type="bool"/>
+          <xs:attribute name="pattern" type="xs:string" use="required"/>
+        </xs:extension>
+      </xs:complexContent>
+    </xs:complexType>
+  </xs:element>
+  <xs:element name="now" type="block"/>
+  <xs:element name="parse-time" type="block"/>
+  <xs:element name="log" type="block"/>
+</xs:schema>

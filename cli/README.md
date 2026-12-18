@@ -56,4 +56,4 @@ The code is fully type annotated and must keep running on Python 3.9 (`from __fu
 | `headroom/probes/` | Probes: locating CLIs, running processes, the Codex JSON-RPC client. |
 | `headroom/providers.py` | Loading the scripts and running fetches. |
 | `headroom/__main__.py` | Arguments and output. |
-| `tests/` | `test_conformance.py` runs `lang/conformance` and `core/conformance`; `test_probes.py` runs scripts against fake CLIs. |
+| `tests/` | `test_conformance.py` runs `lang/conformance` and `core/conformance`; `test_schema.py` keeps `lang/headroom-script.xsd` in step with the interpreter; `test_probes.py` runs scripts against fake CLIs. |

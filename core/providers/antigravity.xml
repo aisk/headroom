@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="../../lang/headroom-script.xsd"?>
 <!--
   Antigravity quota, from the official non-interactive report `agy -p /usage` in JSON form (probe agy-usage).
   The report is a local command, so no model prompt is sent. The probe disables self-updates and browser

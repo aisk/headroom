@@ -66,7 +66,7 @@ Headroom uses it so that the frontends share one description of each provider in
 
 | Folder | Contents |
 | --- | --- |
-| [`lang/`](lang) | The language: [specification](lang/SPEC.md) and the conformance tests every interpreter must pass. Interpreters exist in Swift and Python; C# is to come. |
+| [`lang/`](lang) | The language: [specification](lang/SPEC.md), an [XML Schema](lang/headroom-script.xsd) for editors, and the conformance tests every interpreter must pass. Interpreters exist in Swift and Python; C# is to come. |
 | [`core/`](core) | Headroom's use of it: the [profile](core/PROFILE.md) (host functions and results), the prelude, one script per provider, and their tests. |
 
 ## License
