@@ -1,5 +1,6 @@
-# Tests and builds every frontend on each push and pull request. A tag vX.Y.Z also publishes a GitHub
-# release with the macOS DMG, the command line zipapp and the Microsoft Store upload package.
+# Tests every frontend on each push and pull request. A tag vX.Y.Z also builds the macOS DMG, the command
+# line zipapp and the Microsoft Store upload package and publishes them as a GitHub release; running the
+# workflow by hand builds the packages without releasing them.
 name: Build
 
 on:
@@ -11,6 +12,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  PACKAGE: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -54,10 +58,12 @@ jobs:
           python -m pip install --quiet "mypy<1.19"
           python -m mypy --strict --python-version 3.9 headroom tests build.py
       - name: Build the zipapp
+        if: env.PACKAGE == 'true'
         run: |
           python cli/build.py --version "${{ needs.version.outputs.version }}" --output "dist/headroom-${{ needs.version.outputs.version }}.pyz"
           python "dist/headroom-${{ needs.version.outputs.version }}.pyz" --version
       - uses: actions/upload-artifact@v4
+        if: env.PACKAGE == 'true'
         with:
           name: cli
           path: dist/*.pyz
@@ -77,10 +83,12 @@ jobs:
       - name: Test
         run: swift test
       - name: Build the DMG
+        if: env.PACKAGE == 'true'
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: scripts/build-dmg.sh
       - uses: actions/upload-artifact@v4
+        if: env.PACKAGE == 'true'
         with:
           name: macos
           path: macos/build/*.dmg
@@ -100,6 +108,7 @@ jobs:
       - name: Test
         run: dotnet test tests/Headroom.Core.Tests
       - name: Set the package version
+        if: env.PACKAGE == 'true'
         shell: pwsh
         run: |
           # The Store requires the fourth part to be 0.
@@ -111,6 +120,7 @@ jobs:
           Set-Content $manifest ([regex]::Replace($text, $pattern, '${1}' + $version + '${2}')) -NoNewline
           Select-String -Path $manifest -Pattern 'Version=' | Select-Object -First 1
       - name: Build the Store package
+        if: env.PACKAGE == 'true'
         shell: pwsh
         run: |
           # Native AOT needs the MSVC linker, which it finds through vswhere.
@@ -121,6 +131,7 @@ jobs:
             -p:AppxBundle=Always "-p:AppxBundlePlatforms=x64|ARM64" -p:AppxSymbolPackageEnabled=false `
             "-p:AppxPackageDir=$PWD\artifacts\AppPackages\"
       - uses: actions/upload-artifact@v4
+        if: env.PACKAGE == 'true'
         with:
           name: windows
           path: windows/artifacts/AppPackages/*.msixupload

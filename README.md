@@ -49,15 +49,32 @@ Headroom also contains a small language made for embedding in applications. It w
 
 ```xml
 <module lang="1">
-  <let name="greet">
-    <fn params="name">
-      <log>Hello, <get name="name"/>!</log>
+  <let name="factorial">
+    <fn params="n">
+      <if>
+        <le><get name="n"/><num>1</num></le>
+        <num>1</num>
+        <mul>
+          <get name="n"/>
+          <factorial>
+            <sub><get name="n"/><num>1</num></sub>
+          </factorial>
+        </mul>
+      </if>
+    </fn>
+  </let>
+
+  <let name="main">
+    <fn params="">
+      <log>
+        <factorial><num>5</num></factorial>
+      </log>
     </fn>
   </let>
 </module>
 ```
 
-The application loads the module and calls `greet` with `"world"`. The script prints `Hello, world!` through `log`, and the application decides where that goes: a log file, standard error, or nowhere.
+A function is called by writing its name as an element, so `<factorial>` is used exactly like the built-in `<mul>`. The application loads the module and calls `main`; the script prints `120` through `log`, and the application decides where that goes: a log file, standard error, or nowhere.
 
 The language itself can only compute: lists, maps, strings, regular expressions, JSON and time. Everything else comes from the host, which registers its own functions (in Headroom: running a CLI and returning its output) and calls the functions scripts define. Evaluation is bounded in depth, steps and sizes, so a script cannot hang or exhaust the application.
 
