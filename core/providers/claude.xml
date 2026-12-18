@@ -96,7 +96,13 @@
         <if><eq><lower><get name="kind"/></lower>left</eq><sub><num>100</num><get name="value"/></sub><get name="value"/></if>
       </let>
       <let name="names"><split-label><trim><get name="raw-label"/></trim></split-label></let>
-      <let name="reset-text"><when><get name="reset"/><trim><get name="reset"/></trim></when></let>
+      <!-- Newer CLIs put other notes before the reset ("day 2 of 7 · resets Dec 24, 7pm"); keep the reset part. -->
+      <let name="reset-part">
+        <when><get name="reset"/><match pattern="(?:^|[·•|])\s*(?&lt;reset&gt;resets?\b.*)$" ignore-case="true"><get name="reset"/></match></when>
+      </let>
+      <let name="reset-text">
+        <when><get name="reset"/><trim><or><get name="reset-part" path="reset"/><get name="reset"/></or></trim></when>
+      </let>
       <let name="resets-at"><when><get name="reset-text"/><parse-reset><get name="reset-text"/></parse-reset></when></let>
       <map>
         <group><get name="names" path="group"/></group>
