@@ -1,1 +1,1 @@
-"""The Headroom Script interpreter (see core/lang/SPEC.md)."""
+"""The Headroom Script interpreter (see lang/SPEC.md)."""

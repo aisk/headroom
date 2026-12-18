@@ -4,7 +4,7 @@ Headroom Script is a small language for embedding in applications. Its power com
 
 The language is expression oriented, lexically scoped and has first-class closures, like Scheme, but it has no text syntax of its own: **an XML document is the syntax tree**. It has built-in lists and ordered maps instead of pairs, no `define`, no macros, no continuations and no mutation.
 
-This document is the contract every interpreter follows; `conformance/` holds the tests every interpreter must pass. Interpreters exist in Swift (macOS), Python (CLI) and, later, C# (Windows). A host's own functions, document rules and policies form a **profile**, specified separately; Headroom's is [`../headroom/PROFILE.md`](../headroom/PROFILE.md).
+This document is the contract every interpreter follows; `conformance/` holds the tests every interpreter must pass. Interpreters exist in Swift (macOS), Python (CLI) and, later, C# (Windows). A host's own functions, document rules and policies form a **profile**, specified separately; Headroom's is [`../core/PROFILE.md`](../core/PROFILE.md).
 
 Language version: **1**.
 

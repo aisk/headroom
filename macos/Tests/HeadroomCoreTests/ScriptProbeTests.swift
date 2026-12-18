@@ -8,7 +8,7 @@ final class ScriptProbeTests: XCTestCase {
 
     private static let core = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("core/headroom", isDirectory: true)
+        .deletingLastPathComponent().appendingPathComponent("core", isDirectory: true)
 
     override func setUpWithError() throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("headroom-probe-\(UUID().uuidString)")

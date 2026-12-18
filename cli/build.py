@@ -14,14 +14,14 @@ import zipapp
 from pathlib import Path
 
 CLI = Path(__file__).resolve().parent
-CORE = CLI.parent / "core" / "headroom"
+CORE = CLI.parent / "core"
 
 
 def build(output: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="headroom-build-") as staging:
         package = Path(staging) / "headroom"
         shutil.copytree(CLI / "headroom", package, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "core"))
-        # The scripts live once in core/headroom/; the archive gets a copy at headroom/core/.
+        # The scripts live once in core/; the archive gets a copy at headroom/core/.
         (package / "core" / "providers").mkdir(parents=True)
         shutil.copy2(CORE / "prelude.xml", package / "core" / "prelude.xml")
         for script in sorted((CORE / "providers").glob("*.xml")):

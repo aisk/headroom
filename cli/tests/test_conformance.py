@@ -1,4 +1,4 @@
-"""Runs the shared conformance tests: core/lang/conformance and core/headroom/conformance (see their READMEs)."""
+"""Runs the shared conformance tests: lang/conformance and core/conformance (see their READMEs)."""
 
 from __future__ import annotations
 
@@ -14,9 +14,9 @@ from headroom.script.engine import Engine
 from headroom.script.interpreter import Call, Implementation, Interpreter
 from headroom.script.values import ScriptError, ScriptFunction, Value, equals, without_nulls
 
-CORE = Path(__file__).resolve().parents[2] / "core"
-LANG = CORE / "lang" / "conformance"
-HEADROOM = CORE / "headroom"
+REPOSITORY = Path(__file__).resolve().parents[2]
+LANG = REPOSITORY / "lang" / "conformance"
+HEADROOM = REPOSITORY / "core"
 
 Outcome = Union[Tuple[str, Value], Tuple[str, ScriptError]]
 

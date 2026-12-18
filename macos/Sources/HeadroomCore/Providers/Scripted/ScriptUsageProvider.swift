@@ -28,7 +28,7 @@ public struct ScriptUsageProvider: UsageProvider {
 /// Finds and loads the bundled scripts (PROFILE.md §1).
 public enum ScriptCatalog {
     /// Release builds read only the app bundle's `Resources/core`. Debug builds also honour
-    /// `HEADROOM_CORE_DIR` and fall back to the repository's `core/headroom` folder.
+    /// `HEADROOM_CORE_DIR` and fall back to the repository's `core` folder.
     public static var coreDirectory: URL? {
         #if DEBUG
         if let override = ProcessInfo.processInfo.environment["HEADROOM_CORE_DIR"], !override.isEmpty {
@@ -45,7 +45,7 @@ public enum ScriptCatalog {
         let repository = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return repository.appendingPathComponent("core/headroom", isDirectory: true)
+        return repository.appendingPathComponent("core", isDirectory: true)
         #else
         return nil
         #endif

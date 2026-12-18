@@ -1,7 +1,7 @@
 """Loading the provider scripts and running fetches.
 
 The zipapp carries the prelude and the provider scripts inside the archive and reads them only from there
-(PROFILE.md §1). Run from a source checkout, they come from the repository's core/headroom folder, or from
+(PROFILE.md §1). Run from a source checkout, they come from the repository's core folder, or from
 HEADROOM_CORE_DIR when that is set.
 """
 
@@ -40,7 +40,7 @@ def _reader() -> Callable[[str], bytes]:
         return read_packaged
 
     override = os.environ.get("HEADROOM_CORE_DIR", "").strip()
-    folder = Path(override) if override else Path(__file__).resolve().parents[2] / "core" / "headroom"
+    folder = Path(override) if override else Path(__file__).resolve().parents[2] / "core"
     return lambda path: (folder / path).read_bytes()
 
 

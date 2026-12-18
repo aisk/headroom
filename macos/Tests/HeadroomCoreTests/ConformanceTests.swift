@@ -1,11 +1,11 @@
 import XCTest
 @testable import HeadroomCore
 
-/// Runs the shared conformance tests in `core/lang/conformance` and `core/headroom/conformance` (see their READMEs).
+/// Runs the shared conformance tests in `lang/conformance` and `core/conformance` (see their READMEs).
 final class ConformanceTests: XCTestCase {
-    private static let core = URL(fileURLWithPath: #filePath)
+    private static let repository = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().appendingPathComponent("core", isDirectory: true)
+        .deletingLastPathComponent()
 
     private enum Outcome {
         case value(Value)
@@ -22,7 +22,7 @@ final class ConformanceTests: XCTestCase {
         let engine = ScriptEngine()
         engine.register("effect", 0, 0, effectful: true)
         var count = 0
-        for file in try files(in: Self.core.appendingPathComponent("lang/conformance")) {
+        for file in try files(in: Self.repository.appendingPathComponent("lang/conformance")) {
             let root = try ScriptDocumentParser.parse(Data(contentsOf: file), file: file.lastPathComponent)
             XCTAssertEqual(root.name, "tests", file.lastPathComponent)
             count += try await runTests(root, engine: engine)
@@ -31,7 +31,7 @@ final class ConformanceTests: XCTestCase {
     }
 
     func testHeadroomProfile() async throws {
-        let headroom = Self.core.appendingPathComponent("headroom")
+        let headroom = Self.repository.appendingPathComponent("core")
         let engine = try await HeadroomProfile.makeEngine(prelude: Data(contentsOf: headroom.appendingPathComponent("prelude.xml")))
         var count = 0
         for file in try files(in: headroom.appendingPathComponent("conformance")) {

@@ -1,4 +1,4 @@
-"""The Headroom profile `headroom/1` (core/headroom/PROFILE.md): host functions, provider modules and results."""
+"""The Headroom profile `headroom/1` (core/PROFILE.md): host functions, provider modules and results."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ def _parse_reset(call: Call) -> Value:
 
 
 def create_engine(read: Callable[[str], bytes]) -> Engine:
-    """An engine with the profile's host functions and prelude; `read` gives a file of core/headroom."""
+    """An engine with the profile's host functions and prelude; `read` gives a file of core."""
     engine = Engine(PROFILE)
     engine.register("parse-reset", 1, 1, _parse_reset)
     for name in PROBE_NAMES:

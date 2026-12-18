@@ -2,16 +2,9 @@
 
 A menu bar app that shows how much quota is left in **Antigravity (`agy`)**, **Claude Code**, **Codex**, and **Grok**. A native Swift port of [Headroom for Windows](../windows).
 
-Headroom never talks to vendor servers itself and never reads your credentials. It asks the CLIs you already have signed in for their usage, using commands that send no prompts and spend no tokens:
+Headroom never talks to vendor servers itself and never reads your credentials. It asks the CLIs you already have signed in for their usage, using commands that send no prompts and spend no tokens. See the [main README](../README.md#how-it-works) for the commands it runs and [why this does not use up your tokens or risk your account](../README.md#will-this-get-my-account-banned-or-use-up-my-tokens).
 
-| Tool | What Headroom runs |
-| --- | --- |
-| Antigravity | `agy -p /usage --output-format json` |
-| Claude Code | `claude auth status --json`, then `claude /usage` |
-| Codex | `codex app-server` (`account/rateLimits/read`) |
-| Grok | `grok usage --json` (CLI 2.0 or later) |
-
-Old CLI versions that might treat `/usage` as a prompt are skipped, and signed-out CLIs are not polled repeatedly.
+Usage is read by the shared [provider scripts](../core), bundled inside the app.
 
 ## Install
 

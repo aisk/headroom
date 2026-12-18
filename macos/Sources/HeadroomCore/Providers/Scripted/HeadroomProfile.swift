@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Headroom profile `headroom/1` (core/headroom/PROFILE.md): host functions, provider modules and results.
+/// The Headroom profile `headroom/1` (core/PROFILE.md): host functions, provider modules and results.
 enum HeadroomProfile {
     static let name = "headroom/1"
     static let fetchDeadline: TimeInterval = 180

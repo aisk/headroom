@@ -58,7 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A provider implemented by a bundled script (`core/headroom/providers/<id>.xml`).
+    /// A provider implemented by a bundled script (`core/providers/<id>.xml`).
     private func scriptProvider(_ id: String, fallback: any UsageProvider) -> any UsageProvider {
         switch ScriptCatalog.loadProvidersBlocking([id]) {
         case .success(let providers):
