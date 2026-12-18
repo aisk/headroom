@@ -15,7 +15,8 @@ from .values import ScriptError, ScriptFunction, Value
 LANGUAGE_VERSION = "1"
 
 # Calls nest 256 deep and each one is several Python frames, so scripts run on a thread with a big stack.
-_STACK_SIZE = 256 * 1024 * 1024
+# Windows refuses stacks of 256 MiB or more.
+_STACK_SIZE = 255 * 1024 * 1024
 _RECURSION_LIMIT = 30_000
 
 T = TypeVar("T")

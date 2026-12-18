@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
-from datetime import datetime, timezone, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Optional
 
 from .values import Value, parse_number, trim
@@ -16,11 +16,13 @@ except ImportError:  # pragma: no cover - Python 3.9 and later have zoneinfo
     ZoneInfo = None  # type: ignore[assignment,misc]
 
 UTC = timezone.utc
+# datetime.fromtimestamp rejects times before 1970 on Windows; adding to the epoch works everywhere.
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def format_time(seconds: float) -> str:
     """`YYYY-MM-DDTHH:MM:SSZ`, truncated to whole seconds."""
-    m = datetime.fromtimestamp(math.floor(seconds), UTC)
+    m = _EPOCH + timedelta(seconds=math.floor(seconds))
     return f"{m.year:04d}-{m.month:02d}-{m.day:02d}T{m.hour:02d}:{m.minute:02d}:{m.second:02d}Z"
 
 
@@ -73,8 +75,11 @@ def parse_formatted(text: str) -> Optional[float]:
 
 
 def zone_named(name: str) -> Optional[tzinfo]:
+    # UTC needs no tz database, which Windows lacks unless the tzdata package is installed.
+    if name == "UTC":
+        return UTC
     if ZoneInfo is None:
-        return UTC if name == "UTC" else None
+        return None
     try:
         return ZoneInfo(name)
     except Exception:  # unknown zone, invalid key, missing tz database
