@@ -8,11 +8,7 @@ from dataclasses import dataclass, field
 from typing import AbstractSet, Callable, List, Optional
 
 from . import resets
-from .script import timefmt
-from .script.context import Context
-from .script.engine import Engine, Module
-from .script.interpreter import Call
-from .script.values import Cancelled, ScriptError, ScriptFunction, ScriptMap, Value, type_name
+from .script import Call, Cancelled, Context, Engine, Module, ScriptError, ScriptFunction, ScriptMap, timefmt, type_name, Value
 
 PROFILE = "headroom/1"
 FETCH_DEADLINE = 180.0
@@ -195,6 +191,11 @@ def snapshot(value: Value, fetched_at: float) -> Snapshot:
     )
 
 
+def deadline_message(name: str) -> str:
+    """The failure of a provider whose fetch outlived the deadline (PROFILE.md §8)."""
+    return f"{name} did not finish its usage check within {int(FETCH_DEADLINE)}s."
+
+
 def fetch_snapshot(provider: Provider, context: Context) -> Snapshot:
     """Calls the provider's fetch with the fetch deadline and converts the result."""
     if context.deadline is None:
@@ -207,4 +208,4 @@ def fetch_snapshot(provider: Provider, context: Context) -> Snapshot:
             context.log(error.message)
         raise UsageError(error.message, sign_in=error.kind == "sign-in") from None
     except Cancelled:
-        raise UsageError(f"{provider.name} did not finish its usage check within {int(FETCH_DEADLINE)}s.") from None
+        raise UsageError(deadline_message(provider.name)) from None

@@ -6,8 +6,7 @@ import re
 from datetime import datetime, timedelta, tzinfo
 from typing import Optional, Tuple
 
-from .script.timefmt import zone_named
-from .script.values import WHITESPACE, trim
+from .script import WHITESPACE, timefmt, trim
 
 
 _ZONE_SUFFIX = re.compile(r"\((?P<tz>[A-Za-z_]+(?:/[A-Za-z0-9_+\-]+)*)\)\s*$")
@@ -51,7 +50,7 @@ def parse_reset(text: str, now: float, local: tzinfo) -> Optional[float]:
     zone = local
     suffix = _ZONE_SUFFIX.search(value)
     if suffix is not None:
-        found = zone_named(suffix.group("tz"))
+        found = timefmt.zone_named(suffix.group("tz"))
         if found is not None:
             zone = found
         value = value[: suffix.start()]

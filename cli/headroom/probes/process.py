@@ -9,11 +9,19 @@ import signal
 import subprocess
 import threading
 import time
+from dataclasses import dataclass
 from typing import IO, Callable, Dict, List, Mapping, Optional
 
-from ..script.context import Context
-from ..script import jsonvalue
-from ..script.values import Cancelled, ScriptError, ScriptMap, Value, first_line
+from ..script import Cancelled, Context, first_line, jsonvalue, ScriptError, ScriptMap, Value
+
+
+@dataclass(frozen=True)
+class Completed:
+    """A finished process: its exit code and its decoded, bounded output."""
+
+    code: int
+    stdout: str
+    stderr: str
 
 MAX_OUTPUT = 1024 * 1024
 MAX_LINE = 16 * 1024 * 1024
@@ -22,9 +30,11 @@ _POLL = 0.1
 DRAIN_TIME = 2.0
 
 
-def child_environment(overrides: Mapping[str, Optional[str]], search_path: str) -> Dict[str, str]:
+def child_environment(
+    overrides: Mapping[str, Optional[str]], search_path: str, inherited: Mapping[str, str] = os.environ
+) -> Dict[str, str]:
     """The inherited environment with `overrides` applied (None removes a variable) and the CLI search PATH."""
-    environment = dict(os.environ)
+    environment = dict(inherited)
     if "PATH" not in overrides:
         environment["PATH"] = search_path
     for name, value in overrides.items():
@@ -44,8 +54,8 @@ def kill_tree(process: "subprocess.Popen[bytes]") -> None:
 
 
 class _PipeReader:
-    """Reads a pipe on a daemon thread until its end. Once `stop` is called, it gives up after DRAIN_TIME
-    even if a helper that left the process group still holds the pipe open."""
+    """Reads a pipe on a daemon thread until its end, then closes it. Once `stop` is called, it gives up after
+    DRAIN_TIME even if a helper that left the process group still holds the pipe open or keeps writing."""
 
     def __init__(self, stream: IO[bytes], on_chunk: Callable[[bytes], None], on_end: Callable[[], None] = lambda: None):
         self._stream = stream
@@ -53,20 +63,21 @@ class _PipeReader:
         self._on_end = on_end
         self._give_up_at: Optional[float] = None
         self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> "_PipeReader":
         self._thread.start()
+        return self
 
     def should_stop(self) -> bool:
         give_up_at = self._give_up_at
         return give_up_at is not None and time.monotonic() >= give_up_at
 
     def _run(self) -> None:
-        fd = self._stream.fileno()
         try:
-            while True:
+            fd = self._stream.fileno()
+            while not self.should_stop():
                 ready, _, _ = select.select([fd], [], [], _POLL)
                 if not ready:
-                    if self.should_stop():
-                        break
                     continue
                 chunk = os.read(fd, 65536)
                 if not chunk:
@@ -74,18 +85,22 @@ class _PipeReader:
                 self._on_chunk(chunk)
         except (OSError, ValueError):
             pass
+        finally:
+            # The reading thread owns the pipe, so it closes it however long it ran.
+            self._stream.close()
         self._on_end()
+
+    def join(self, timeout: float) -> None:
+        self._thread.join(timeout)
 
     def stop(self) -> None:
         if self._give_up_at is None:
             self._give_up_at = time.monotonic() + DRAIN_TIME
 
     def finish(self) -> None:
-        """Stops, waits for the thread, and closes the pipe."""
+        """Stops and waits for the thread, which closes the pipe."""
         self.stop()
         self._thread.join(DRAIN_TIME + 1)
-        if not self._thread.is_alive():
-            self._stream.close()
 
 
 def _keeper(keep: List[bytes]) -> Callable[[bytes], None]:
@@ -115,8 +130,8 @@ def run(
     cwd: Optional[str],
     environment: Dict[str, str],
     timeout: float,
-) -> Value:
-    """Runs a command with stdin closed and returns `{code, stdout, stderr}`. A non-zero exit is not an error."""
+) -> Completed:
+    """Runs a command with stdin closed. A non-zero exit is not an error."""
     process = _start(
         executable, arguments, cwd=cwd, env=environment,
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -124,7 +139,7 @@ def run(
     assert process.stdout is not None and process.stderr is not None
     out: List[bytes] = []
     err: List[bytes] = []
-    readers = [_PipeReader(process.stdout, _keeper(out)), _PipeReader(process.stderr, _keeper(err))]
+    readers = [_PipeReader(process.stdout, _keeper(out)).start(), _PipeReader(process.stderr, _keeper(err)).start()]
 
     try:
         deadline = time.monotonic() + timeout
@@ -147,12 +162,11 @@ def run(
         for reader in readers:
             reader.finish()
 
-    result: ScriptMap = {
-        "code": float(process.returncode),
-        "stdout": b"".join(out).decode("utf-8", "replace"),
-        "stderr": b"".join(err).decode("utf-8", "replace"),
-    }
-    return result
+    return Completed(
+        process.returncode,
+        b"".join(out).decode("utf-8", "replace"),
+        b"".join(err).decode("utf-8", "replace"),
+    )
 
 
 class RpcClient:
@@ -179,6 +193,9 @@ class RpcClient:
             _PipeReader(self.process.stdout, self._read_stdout, self._end_stdout),
             _PipeReader(self.process.stderr, self._read_stderr, self._end_stderr),
         ]
+        # Started only now: their callbacks use self.readers.
+        for reader in self.readers:
+            reader.start()
 
     def _put(self, line: Optional[str]) -> None:
         while not self.readers[0].should_stop():
@@ -227,6 +244,9 @@ class RpcClient:
             self.process.stdin.write((jsonvalue.encode(message) + "\n").encode("utf-8"))
             self.process.stdin.flush()
         except (OSError, ValueError) as error:
+            # A server that exited before reading says why on standard error; that beats "broken pipe".
+            if self._has_exited():
+                raise self._exited_error() from None
             raise ScriptError("general", f"{self.label} connection failed: {error}") from None
 
     def notify(self, method: str) -> None:
@@ -253,11 +273,8 @@ class RpcClient:
                 continue
             if line is None:
                 self._put(None)  # later requests see the end too
-                self._wait_for_stderr()
-                detail = first_line(self._last_stderr_line())
-                raise ScriptError(
-                    "general", f"{self.label} exited: {detail}" if detail else f"{self.label} exited unexpectedly."
-                )
+                self._has_exited()
+                raise self._exited_error()
             # Skip non-JSON output, notifications, server-initiated requests and responses to other requests.
             try:
                 response = jsonvalue.parse(line)
@@ -274,13 +291,19 @@ class RpcClient:
                 raise ScriptError("rpc", f"{method}: {text}")
             return response.get("result")
 
-    def _wait_for_stderr(self) -> None:
-        """Gives the server a moment to exit so its last standard error lines are read."""
+    def _has_exited(self) -> bool:
+        """Gives the server a moment to exit, so its last standard error lines are read; whether it did."""
         try:
             self.process.wait(1)
         except subprocess.TimeoutExpired:
-            pass
-        time.sleep(0.05)
+            return False
+        # Standard error reaches its end soon after the exit.
+        self.readers[1].join(1)
+        return True
+
+    def _exited_error(self) -> ScriptError:
+        detail = first_line(self._last_stderr_line())
+        return ScriptError("general", f"{self.label} exited: {detail}" if detail else f"{self.label} exited unexpectedly.")
 
     def _last_stderr_line(self) -> str:
         lines = [line.strip() for line in self.stderr if line.strip()]

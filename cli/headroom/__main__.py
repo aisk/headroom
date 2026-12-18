@@ -13,11 +13,9 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
 from . import __version__
-from .profile import FETCH_DEADLINE, Provider, Snapshot, UsageError, Window, display_text
-from .providers import PROVIDER_IDS, fetch, is_installed, is_packaged, load_providers
-from .script.context import Context
-from .script.timefmt import format_time
-from .script.values import ScriptError
+from .profile import FETCH_DEADLINE, Provider, Snapshot, UsageError, Window, deadline_message, display_text
+from .providers import CoreFolder, fetch, is_installed, is_packaged, load_providers
+from .script import Context, ScriptError, timefmt
 
 
 @dataclass
@@ -132,7 +130,7 @@ def render_json(outcomes: Sequence[Outcome]) -> str:
             entry["error"] = {"message": result.message, "signIn": result.sign_in}
         else:
             entry["ok"] = True
-            entry["fetchedAt"] = format_time(result.fetched_at)
+            entry["fetchedAt"] = timefmt.format_time(result.fetched_at)
             entry["account"] = result.account
             entry["plan"] = result.plan
             entry["note"] = result.note
@@ -141,7 +139,7 @@ def render_json(outcomes: Sequence[Outcome]) -> str:
                     "group": window.group,
                     "label": window.label,
                     "used": int(window.used) if window.used.is_integer() else window.used,
-                    "resetsAt": format_time(window.resets_at) if window.resets_at is not None else None,
+                    "resetsAt": timefmt.format_time(window.resets_at) if window.resets_at is not None else None,
                     "resetText": window.reset_text,
                 }
                 for window in result.windows
@@ -163,6 +161,8 @@ def _debug_log(provider: str) -> Callable[[str], None]:
 # A fetch stops itself at its deadline; this is for one stuck where it cannot notice (inside a regular
 # expression match, say). Its thread is a daemon and is left behind.
 _GRACE = 5.0
+# After Ctrl+C, how long cancelled fetches get to kill their processes and remove their temporary files.
+_CLEANUP_TIME = 5.0
 
 
 def run_fetches(documents: Sequence[Provider], debug: bool) -> List[Outcome]:
@@ -190,9 +190,13 @@ def run_fetches(documents: Sequence[Provider], debug: bool) -> List[Outcome]:
         while any(thread.is_alive() for thread in threads) and time.monotonic() < give_up_at:
             time.sleep(0.05)
     except KeyboardInterrupt:
-        # Stop every fetch; their probes kill the processes they started.
+        # Stop every fetch and wait for their probes to kill the processes they started (which are in their
+        # own sessions, so Ctrl+C never reached them) and clean up. Another Ctrl+C gives up waiting.
         for context in contexts:
             context.cancel()
+        stop_waiting_at = time.monotonic() + _CLEANUP_TIME
+        for thread in threads:
+            thread.join(max(0.0, stop_waiting_at - time.monotonic()))
         raise
     for context in contexts:
         context.cancel()
@@ -200,15 +204,15 @@ def run_fetches(documents: Sequence[Provider], debug: bool) -> List[Outcome]:
     for index, document in enumerate(documents):
         result = results.get(index)
         if result is None:
-            result = UsageError(f"{document.name} did not finish its usage check within {int(FETCH_DEADLINE)}s.")
+            result = UsageError(deadline_message(document.name))
         outcomes.append(Outcome(document, result))
     return outcomes
 
 
-def _parse_arguments(argv: Optional[Sequence[str]]) -> argparse.Namespace:
+def _parse_arguments(argv: Optional[Sequence[str]], provider_ids: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="headroom",
-        description="Show how much of each AI CLI's plan quota is used: " + ", ".join(PROVIDER_IDS) + ".",
+        description="Show how much of each AI CLI's plan quota is used: " + ", ".join(provider_ids) + ".",
     )
     parser.add_argument(
         "providers", nargs="*", metavar="provider",
@@ -218,25 +222,34 @@ def _parse_arguments(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser.add_argument("--debug", action="store_true", help="write script errors and log output to stderr")
     parser.add_argument("--version", action="version", version=f"headroom {__version__}")
     arguments = parser.parse_args(argv)
-    unknown = [name for name in arguments.providers if name not in PROVIDER_IDS]
+    unknown = [name for name in arguments.providers if name not in provider_ids]
     if unknown:
-        parser.error(f"unknown provider {unknown[0]} (choose from {', '.join(PROVIDER_IDS)})")
+        parser.error(f"unknown provider {unknown[0]} (choose from {', '.join(provider_ids)})")
     return arguments
 
 
+def _load_error(error: Exception) -> int:
+    where = "" if is_packaged() else " (from the source checkout or HEADROOM_CORE_DIR)"
+    sys.stderr.write(f"headroom: could not load the provider scripts{where}: {error}\n")
+    return 2
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    arguments = _parse_arguments(argv)
+    core = CoreFolder()
     try:
-        documents = load_providers(list(dict.fromkeys(arguments.providers)) or None)
+        provider_ids = core.provider_ids()
+    except OSError as error:
+        return _load_error(error)
+    arguments = _parse_arguments(argv, provider_ids)
+    try:
+        documents = load_providers(list(dict.fromkeys(arguments.providers)) or None, core)
     except (ScriptError, OSError) as error:
-        where = "" if is_packaged() else " (from the source checkout or HEADROOM_CORE_DIR)"
-        sys.stderr.write(f"headroom: could not load the provider scripts{where}: {error}\n")
-        return 2
+        return _load_error(error)
 
     if not arguments.providers:
         documents = [document for document in documents if is_installed(document)]
         if not documents:
-            sys.stderr.write("headroom: none of the supported CLIs is installed (" + ", ".join(PROVIDER_IDS) + ").\n")
+            sys.stderr.write("headroom: none of the supported CLIs is installed (" + ", ".join(provider_ids) + ").\n")
             return 1
 
     try:

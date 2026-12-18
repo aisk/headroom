@@ -43,11 +43,13 @@ The zipapp reads its scripts only from inside the archive. Run from a source che
 
 ```sh
 cd cli
-python3 -m unittest discover -s tests -t .                           # conformance and probe tests
-uvx --from 'mypy<1.19' mypy --strict --python-version 3.9 headroom tests   # type check
+python3 -m unittest discover -s tests -t .   # conformance, host and probe tests
+uvx --from 'mypy<1.19' mypy                  # type check, configured in pyproject.toml
 ```
 
 The code is fully type annotated and must keep running on Python 3.9 (`from __future__ import annotations`, `typing.Optional`/`Union` outside annotations, no `match`).
+
+The interpreter and the conformance tests also run on Windows (with the `tzdata` package for time zones: `uv run --with tzdata python -m unittest …`); the probes are POSIX only, so `test_probes.py` needs macOS or Linux.
 
 | Path | Contents |
 | --- | --- |
@@ -56,4 +58,4 @@ The code is fully type annotated and must keep running on Python 3.9 (`from __fu
 | `headroom/probes/` | Probes: locating CLIs, running processes, the Codex JSON-RPC client. |
 | `headroom/providers.py` | Loading the scripts and running fetches. |
 | `headroom/__main__.py` | Arguments and output. |
-| `tests/` | `test_conformance.py` runs `lang/conformance` and `core/conformance`; `test_schema.py` keeps `lang/headroom-script.xsd` in step with the interpreter; `test_probes.py` runs scripts against fake CLIs. |
+| `tests/` | `test_conformance.py` runs `lang/conformance` and `core/conformance`; `test_schema.py` keeps `lang/headroom-script.xsd` in step with the interpreter; `test_host.py` keeps the probes' CLI table in step with the profile and the scripts; `test_probes.py` runs scripts against fake CLIs. |

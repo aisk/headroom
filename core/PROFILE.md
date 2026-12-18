@@ -98,7 +98,7 @@ Probes take no arguments and are the only way a script reaches a CLI. Each one i
   | RPC error response | `rpc` | `{method}: {error message}` |
   | RPC request timed out | `timeout` | `{label} did not answer {method} within {n}s.` |
   | RPC server exited | `general` | `{label} exited: {line}`, where `{line}` is the last standard error line containing `ERROR`, else the last non-empty one, as `first-line` gives it; or `{label} exited unexpectedly.` |
-  | RPC write failed | `general` | `{label} connection failed: {reason}` |
+  | RPC write failed | `general` | `{label} connection failed: {reason}`; when the server exits within 1 s, the RPC server exited message instead |
 
 ### 5.3 Grok
 

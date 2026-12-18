@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 import tempfile
 import time
 import unittest
@@ -29,16 +30,18 @@ done
 """
 
 
+@unittest.skipIf(sys.platform == "win32", "the probes run on macOS and Linux")
 class ProbeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = Path(tempfile.mkdtemp(prefix="headroom-probe-test-"))
-        self.saved_path = os.environ.get("PATH")
-        os.environ["PATH"] = f"{self.directory}:{self.saved_path or '/usr/bin:/bin'}"
+        # The fake CLIs come first on the search path the probes see; the process's own environment is untouched.
+        self.environ = dict(os.environ, PATH=f"{self.directory}:{os.environ.get('PATH') or '/usr/bin:/bin'}")
 
     def tearDown(self) -> None:
-        if self.saved_path is not None:
-            os.environ["PATH"] = self.saved_path
         shutil.rmtree(self.directory, ignore_errors=True)
+
+    def session(self, context: Context) -> ProbeSession:
+        return ProbeSession(context, self.environ)
 
     def install(self, name: str, script: str) -> None:
         path = self.directory / name
@@ -46,7 +49,8 @@ class ProbeTests(unittest.TestCase):
         path.chmod(0o755)
 
     def fetch(self, provider: str) -> Snapshot:
-        return fetch(load_providers([provider])[0], Context())
+        context = Context()
+        return fetch(load_providers([provider])[0], context, self.session(context))
 
     def codex_server(self, account: str, limits: str) -> None:
         self.install(
@@ -59,8 +63,8 @@ class ProbeTests(unittest.TestCase):
         script.write_text("#!/bin/sh\nperl -MPOSIX -e 'setsid(); sleep 15' &\nsleep 1\necho hello\n")
         script.chmod(0o755)
         started = time.monotonic()
-        result = process.run(str(script), [], Context(), cwd=None, environment=dict(os.environ), timeout=20)
-        self.assertEqual(result, {"code": 0.0, "stdout": "hello\n", "stderr": ""})
+        result = process.run(str(script), [], Context(), cwd=None, environment=self.environ, timeout=20)
+        self.assertEqual(result, process.Completed(0, "hello\n", ""))
         self.assertLess(time.monotonic() - started, 8)
 
     def test_codex_probe_speaks_json_rpc(self) -> None:
@@ -101,7 +105,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_version_gate_refuses_old_cli_even_if_the_script_skips_the_check(self) -> None:
         self.install("grok", 'echo "$@" >> "$0.calls"\necho "grok 1.0.0"\n')
-        session = ProbeSession(Context())
+        session = self.session(Context())
         try:
             with self.assertRaises(ScriptError) as context:
                 session.functions()["grok-usage"](None)  # type: ignore[arg-type]
@@ -149,14 +153,14 @@ class ProbeTests(unittest.TestCase):
         self.install("slow", "sleep 30 & sleep 30\n")
         start = time.monotonic()
         with self.assertRaises(ScriptError) as context:
-            process.run(str(self.directory / "slow"), [], Context(), cwd=None, environment=dict(os.environ), timeout=1)
+            process.run(str(self.directory / "slow"), [], Context(), cwd=None, environment=self.environ, timeout=1)
         self.assertEqual((context.exception.kind, context.exception.message), ("timeout", "slow timed out after 1s."))
         self.assertLess(time.monotonic() - start, 10)
 
     def test_process_output(self) -> None:
         self.install("both", "echo out; echo err >&2; exit 3\n")
-        result = process.run(str(self.directory / "both"), [], Context(), cwd=None, environment=dict(os.environ), timeout=10)
-        self.assertEqual(result, {"code": 3.0, "stdout": "out\n", "stderr": "err\n"})
+        result = process.run(str(self.directory / "both"), [], Context(), cwd=None, environment=self.environ, timeout=10)
+        self.assertEqual(result, process.Completed(3, "out\n", "err\n"))
 
     def test_claude_project_name(self) -> None:
         self.assertEqual(
@@ -165,18 +169,9 @@ class ProbeTests(unittest.TestCase):
         )
 
     def test_missing_cli(self) -> None:
-        os.environ["PATH"] = str(self.directory)
-        session = ProbeSession(Context())
-        session._search_path = str(self.directory)
-        from headroom.probes import session as module
-
-        saved = module.search_directories
-        module.search_directories = lambda: [str(self.directory)]
-        try:
-            with self.assertRaises(ScriptError) as context:
-                session.functions()["codex-usage"](None)  # type: ignore[arg-type]
-        finally:
-            module.search_directories = saved
+        session = ProbeSession(Context(), self.environ, directories=[str(self.directory)])
+        with self.assertRaises(ScriptError) as context:
+            session.functions()["codex-usage"](None)  # type: ignore[arg-type]
         self.assertEqual((context.exception.kind, context.exception.message), ("not-found", "Codex CLI not found."))
 
 

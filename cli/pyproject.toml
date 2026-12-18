@@ -1,0 +1,9 @@
+# Tool settings only: the CLI is not installed with pip but built into a zipapp by build.py, which also
+# packs the provider scripts from ../core.
+
+[tool.mypy]
+files = ["headroom", "tests", "build.py"]
+strict = true
+# The oldest Python the CLI runs on, and the platforms it supports (os.killpg, select on pipes).
+python_version = "3.9"
+platform = "linux"

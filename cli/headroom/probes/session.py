@@ -9,11 +9,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
-from ..script.context import Context
-from ..script.interpreter import Call, Implementation
-from ..script.values import ScriptError, ScriptMap, Value
+from ..script import Call, Context, Implementation, ScriptError, ScriptMap, Value
 from . import process
 
 Version = Tuple[int, int, int]
@@ -46,49 +44,59 @@ AGY = Cli("agy", "agy CLI", override_variable="ANTIGRAVITY_CLI_PATH", minimum=(1
 CLAUDE = Cli("claude", "Claude Code", minimum=(2, 0, 0), version_timeout=15)
 CODEX = Cli("codex", "Codex CLI")
 
+# The host's own table of what each provider runs (PROFILE.md §9): the probes take binaries from here, never
+# from the scripts. Tests check that the scripts' metadata agrees.
+CLIS: Dict[str, Cli] = {"antigravity": AGY, "claude": CLAUDE, "codex": CODEX, "grok": GROK}
+
 CLAUDE_PROBE_DIRECTORY = "ClaudeProbe"
 _CLAUDE_PROBE_SETTINGS = '{"remoteControlAtStartup":false,"disableAllHooks":true}'
 
 
-def data_directory() -> Path:
+def _home(environ: Mapping[str, str]) -> str:
+    return environ.get("HOME", "").strip() or str(Path.home())
+
+
+def data_directory(environ: Mapping[str, str] = os.environ) -> Path:
     """Headroom's data directory, shared with the macOS app."""
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Headroom"
-    base = os.environ.get("XDG_DATA_HOME", "").strip()
-    return (Path(base) if base.startswith("/") else Path.home() / ".local" / "share") / "Headroom"
+        return Path(_home(environ)) / "Library" / "Application Support" / "Headroom"
+    base = environ.get("XDG_DATA_HOME", "").strip()
+    return (Path(base) if base.startswith("/") else Path(_home(environ)) / ".local" / "share") / "Headroom"
 
 
-def search_directories() -> List[str]:
+def search_directories(environ: Mapping[str, str] = os.environ) -> List[str]:
     """The inherited PATH followed by common install directories; only absolute entries, without repeats."""
-    home = str(Path.home())
+    home = _home(environ)
     common = [
         f"{home}/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", f"{home}/.npm-global/bin",
         f"{home}/.bun/bin", f"{home}/.volta/bin", f"{home}/Library/pnpm", "/usr/bin", "/bin",
     ]  # fmt: skip
     directories: List[str] = []
-    for raw in os.environ.get("PATH", "").split(":") + common:
-        directory = os.path.expanduser(raw.strip())
+    for raw in environ.get("PATH", "").split(":") + common:
+        raw = raw.strip()
+        directory = home + raw[1:] if raw == "~" or raw.startswith("~/") else raw
         # Relative PATH entries would resolve against the working directory; ignore them.
         if directory.startswith("/") and directory not in directories:
             directories.append(directory)
     return directories
 
 
-def search_path() -> str:
-    return ":".join(search_directories())
-
-
 def _is_executable(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def locate(binary: str, override_variable: Optional[str] = None) -> Optional[str]:
+def locate(
+    binary: str,
+    override_variable: Optional[str] = None,
+    environ: Mapping[str, str] = os.environ,
+    directories: Optional[List[str]] = None,
+) -> Optional[str]:
     if override_variable:
-        explicit = os.environ.get(override_variable, "").strip()
+        explicit = environ.get(override_variable, "").strip()
         if explicit:
             # An explicit override is authoritative; never fall back to discovery.
             return explicit if _is_executable(explicit) else None
-    for directory in search_directories():
+    for directory in search_directories(environ) if directories is None else directories:
         candidate = os.path.join(directory, binary)
         if _is_executable(candidate):
             return candidate
@@ -100,8 +108,8 @@ def claude_project_name(directory: str) -> str:
     return "".join(char if char.isascii() and char.isalnum() else "-" for char in os.path.abspath(directory))
 
 
-def cleanup_claude_transcripts(directory: str) -> None:
-    config = os.environ.get("CLAUDE_CONFIG_DIR", "").strip() or str(Path.home() / ".claude")
+def cleanup_claude_transcripts(directory: str, environ: Mapping[str, str] = os.environ) -> None:
+    config = environ.get("CLAUDE_CONFIG_DIR", "").strip() or os.path.join(_home(environ), ".claude")
     name = claude_project_name(directory)
     # Only ever delete the folder that belongs to our own probe directory.
     if not name.endswith("-Headroom-" + CLAUDE_PROBE_DIRECTORY):
@@ -116,13 +124,22 @@ class _Context:
 
 
 class ProbeSession:
-    def __init__(self, context: Context) -> None:
+    """Serves one fetch. `environ` and `directories` (the CLI search path) default to the process's own."""
+
+    def __init__(
+        self,
+        context: Context,
+        environ: Optional[Mapping[str, str]] = None,
+        directories: Optional[List[str]] = None,
+    ) -> None:
         self.context = context
+        self._environ: Mapping[str, str] = os.environ if environ is None else environ
+        self._directories = search_directories(self._environ) if directories is None else directories
+        self._search_path = ":".join(self._directories)
         self._located: Dict[str, str] = {}
         self._versions: Dict[str, Optional[str]] = {}
         self._agy_directory: Optional[str] = None
         self._claude_ran = False
-        self._search_path = search_path()
 
     def functions(self) -> Dict[str, Implementation]:
         """The probes, as implementations of the profile's effectful host functions."""
@@ -143,13 +160,13 @@ class ProbeSession:
         if self._agy_directory is not None:
             shutil.rmtree(self._agy_directory, ignore_errors=True)
         if self._claude_ran:
-            cleanup_claude_transcripts(self._claude_directory())
+            cleanup_claude_transcripts(self._claude_directory(), self._environ)
 
     # MARK: - Common
 
     def _locate(self, cli: Cli) -> str:
         if cli.binary not in self._located:
-            path = locate(cli.binary, cli.override_variable)
+            path = locate(cli.binary, cli.override_variable, self._environ, self._directories)
             if path is None:
                 raise ScriptError("not-found", f"{cli.name} not found.")
             self._located[cli.binary] = path
@@ -165,16 +182,20 @@ class ProbeSession:
         # Like the app, which runs with "/" as its working directory.
         return _Context("/")
 
-    def _run(self, cli: Cli, arguments: List[str], context: _Context, timeout: float) -> Value:
+    def _complete(self, cli: Cli, arguments: List[str], context: _Context, timeout: float) -> process.Completed:
         executable = self._locate(cli)
-        environment = process.child_environment(context.environment, self._search_path)
+        environment = process.child_environment(context.environment, self._search_path, self._environ)
         return process.run(executable, arguments, self.context, cwd=context.cwd, environment=environment, timeout=timeout)
+
+    def _run(self, cli: Cli, arguments: List[str], context: _Context, timeout: float) -> Value:
+        """A main command, as the `{code, stdout, stderr}` map scripts read."""
+        completed = self._complete(cli, arguments, context, timeout)
+        result: ScriptMap = {"code": float(completed.code), "stdout": completed.stdout, "stderr": completed.stderr}
+        return result
 
     def _version(self, cli: Cli) -> Value:
         if cli.binary not in self._versions:
-            result = self._run(cli, ["--version"], self._context(cli), cli.version_timeout)
-            stdout = result.get("stdout") if isinstance(result, dict) else None
-            found = parse_version(stdout if isinstance(stdout, str) else None)
+            found = parse_version(self._complete(cli, ["--version"], self._context(cli), cli.version_timeout).stdout)
             self._versions[cli.binary] = version_text(found) if found is not None else None
         return self._versions[cli.binary]
 
@@ -230,7 +251,7 @@ class ProbeSession:
     # MARK: - Claude Code
 
     def _claude_directory(self) -> str:
-        directory = data_directory() / CLAUDE_PROBE_DIRECTORY
+        directory = data_directory(self._environ) / CLAUDE_PROBE_DIRECTORY
         directory.mkdir(parents=True, exist_ok=True)
         return str(directory)
 
@@ -256,7 +277,7 @@ class ProbeSession:
 
     def _codex_usage(self) -> Value:
         executable = self._locate(CODEX)
-        environment = process.child_environment({}, self._search_path)
+        environment = process.child_environment({}, self._search_path, self._environ)
         # Read-only sandbox and no approvals: the server is only used for account queries.
         rpc = process.RpcClient(
             executable, ["-s", "read-only", "-a", "never", "app-server"], "codex app-server", self.context, environment
