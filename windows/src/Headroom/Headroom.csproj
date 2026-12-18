@@ -8,6 +8,8 @@
     <ApplicationIcon>Assets\AppIcon.ico</ApplicationIcon>
     <Platforms>x86;x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x86;win-x64;win-arm64</RuntimeIdentifiers>
+    <!-- The runtime follows the platform being built (each platform of an MSIX bundle in turn), else this machine. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and ('$(Platform)' == 'x86' or '$(Platform)' == 'x64' or '$(Platform)' == 'ARM64')">win-$(Platform.ToLowerInvariant())</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</RuntimeIdentifier>
     <PublishProfile Condition="Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">win-$(Platform).pubxml</PublishProfile>
     <UseWinUI>true</UseWinUI>
@@ -65,6 +67,8 @@
   <!-- Publish Properties: Release publishes are compiled with Native AOT (which also trims), so the
        package carries no CoreCLR runtime or JIT. -->
   <PropertyGroup Condition="'$(Configuration)' != 'Debug'">
+    <!-- Set here rather than only in the (git-ignored) publish profiles, so CI builds the same package. -->
+    <SelfContained>true</SelfContained>
     <PublishAot>true</PublishAot>
   </PropertyGroup>
 </Project>

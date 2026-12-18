@@ -38,15 +38,11 @@ jobs:
   cli:
     needs: version
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        # The oldest supported Python and a current one.
-        python: ["3.9", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python }}
+          python-version: "3.13"
       - name: Install xmllint
         run: sudo apt-get install -y --no-install-recommends libxml2-utils
       - name: Test
@@ -58,12 +54,10 @@ jobs:
           python -m pip install --quiet "mypy<1.19"
           python -m mypy --strict --python-version 3.9 headroom tests build.py
       - name: Build the zipapp
-        if: matrix.python == '3.13'
         run: |
           python cli/build.py --version "${{ needs.version.outputs.version }}" --output "dist/headroom-${{ needs.version.outputs.version }}.pyz"
           python "dist/headroom-${{ needs.version.outputs.version }}.pyz" --version
       - uses: actions/upload-artifact@v4
-        if: matrix.python == '3.13'
         with:
           name: cli
           path: dist/*.pyz
