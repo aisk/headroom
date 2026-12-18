@@ -90,45 +90,56 @@ final class CodexRateLimitParserTests: XCTestCase {
     }
 }
 
-final class GrokBillingParserTests: XCTestCase {
-    func testFreePlanWithoutPercentageReportsNoWindows() throws {
-        let result = try JSONValue.parse("""
-            {"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-29T00:00:00+00:00","end":"2026-11-05T00:00:00+00:00"},
-              "onDemandCap":{"val":0},"onDemandUsed":{"val":0},"prepaidBalance":{"val":0},"isUnifiedBillingUser":true},
-             "subscription_tier":"Free"}
-            """)
+final class GrokUsageParserTests: XCTestCase {
+    func testParsesUsageReport() throws {
+        let report = """
+            {"status":"ok","plan":"Premium","period":"weekly","usedPercent":27.583965330444205,"resetsAt":"2026-12-20T20:40:39Z",
+             "payAsYouGo":{"mode":"unlimited","usedCents":0},"partialFailure":null}
+            """
 
-        let snapshot = try GrokBillingParser.parse(result, now: epoch)
-
-        XCTAssertTrue(snapshot.windows.isEmpty)
-        XCTAssertEqual(snapshot.plan, "Free")
-        XCTAssertTrue(snapshot.note?.contains("does not report a usage percentage") ?? false)
-        XCTAssertTrue(snapshot.note?.contains("Weekly period ends") ?? false)
-    }
-
-    func testUsesCreditPercentageAndPrepaidBalance() throws {
-        let result = try JSONValue.parse("""
-            {"config":{"creditUsagePercent":37.5,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","end":"2026-11-05T00:00:00Z"},
-              "prepaidBalance":{"val":"1250"}},"subscription_tier":"SuperGrok"}
-            """)
-
-        let snapshot = try GrokBillingParser.parse(result, now: epoch)
+        let snapshot = try GrokUsageParser.parse(report, now: epoch)
 
         XCTAssertEqual(snapshot.windows.count, 1)
         let window = try XCTUnwrap(snapshot.windows.first)
         XCTAssertEqual(window.label, "Weekly")
-        XCTAssertEqual(window.usedPercent, 37.5)
-        XCTAssertEqual(window.resetsAt, date(2026, 11, 5))
-        XCTAssertEqual(snapshot.note, "Prepaid balance: $12.50")
+        XCTAssertEqual(window.usedPercent, 27.58, accuracy: 0.01)
+        XCTAssertEqual(window.resetsAt, date(2026, 12, 20, 20, 40, 39))
+        XCTAssertEqual(snapshot.plan, "Premium")
+        XCTAssertNil(snapshot.note)
     }
 
-    func testFallsBackToOnDemandSpend() throws {
-        let result = try JSONValue.parse(#"{"config":{"onDemandCap":{"val":2000},"onDemandUsed":{"val":500}}}"#)
+    func testPartialFailureIsNoted() throws {
+        let report = #"{"status":"ok","period":"weekly","usedPercent":10,"partialFailure":"pay-as-you-go unavailable"}"#
 
-        let snapshot = try GrokBillingParser.parse(result, now: epoch)
+        let snapshot = try GrokUsageParser.parse(report, now: epoch)
 
-        XCTAssertEqual(snapshot.windows.count, 1)
-        XCTAssertEqual(snapshot.windows.first?.usedPercent, 25)
+        XCTAssertEqual(snapshot.note, "Some Grok usage information could not be retrieved: pay-as-you-go unavailable")
+    }
+
+    func testTeamManagedUsageHasNoWindows() throws {
+        let snapshot = try GrokUsageParser.parse("Usage limits are managed by your team.\n", now: epoch)
+
+        XCTAssertTrue(snapshot.windows.isEmpty)
+        XCTAssertEqual(snapshot.note, "Usage limits are managed by your team.")
+    }
+
+    func testSignedOutRequiresSignIn() {
+        let error = assertThrowsUsageError(
+            try GrokUsageParser.parse("", now: epoch, exitCode: 1, stderr: "Error: Not signed in."))
+        XCTAssertEqual(error?.kind, .signInRequired)
+    }
+
+    func testFailedRunReportsFirstLine() {
+        let error = assertThrowsUsageError(try GrokUsageParser.parse(
+            "", now: epoch, exitCode: 1, stderr: "The background service is too old for the shell route.\nRestart it."))
+        XCTAssertEqual(error?.kind, .general)
+        XCTAssertEqual(error?.message, "Grok usage failed: The background service is too old for the shell route.")
+    }
+
+    func testInvalidReportsAreRejected() {
+        for report in ["invalid JSON", #"{"status":"error"}"#, #"{"status":"ok","usedPercent":"n/a"}"#] {
+            XCTAssertNotNil(assertThrowsUsageError(try GrokUsageParser.parse(report, now: epoch)), report)
+        }
     }
 }
 
@@ -281,34 +292,5 @@ final class CliProcessTests: XCTestCase {
         } catch let error as UsageProviderError {
             XCTAssertEqual(error.message, "srv exited: ERROR bad config")
         }
-    }
-}
-
-final class GrokModernUsageTests: XCTestCase {
-    private func result(_ code: Int32, _ output: String = "", _ error: String = "") -> CliResult {
-        CliResult(exitCode: code, standardOutput: output, standardError: error)
-    }
-
-    func testRealUsageResponse() throws {
-        let output = #"{"status":"ok","plan":"Premium","period":"weekly","usedPercent":27.583965330444205,"resetsAt":"2026-12-20T20:40:39Z","payAsYouGo":{"mode":"unlimited","usedCents":0},"partialFailure":null}"#
-        let snapshot = try XCTUnwrap(GrokUsageProvider.parseUsageResult(result(0, output), now: epoch))
-        XCTAssertEqual(snapshot.plan, "Premium")
-        XCTAssertEqual(snapshot.windows.first?.label, "Weekly")
-        XCTAssertEqual(try XCTUnwrap(snapshot.windows.first?.usedPercent), 27.583965330444205, accuracy: 0.000000001)
-        XCTAssertEqual(snapshot.windows.first?.resetsAt, ISO8601DateFormatter().date(from: "2026-12-20T20:40:39Z"))
-        XCTAssertNil(snapshot.note)
-    }
-
-    func testOnlyExplicitUnsupportedCommandFallsBack() throws {
-        XCTAssertNil(try GrokUsageProvider.parseUsageResult(result(1, "", "error: unknown command 'usage'"), now: epoch))
-        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(1, "", "error: unknown option '--json'"), now: epoch))
-        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(1, "", "Error: Not signed in."), now: epoch)) {
-            XCTAssertEqual(($0 as? UsageProviderError)?.kind, .signInRequired)
-        }
-        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(1, "", "The background service is too old for the shell route"), now: epoch))
-        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(0, "invalid JSON"), now: epoch))
-        let team = try XCTUnwrap(GrokUsageProvider.parseUsageResult(result(0, "Usage limits are managed by your team."), now: epoch))
-        XCTAssertTrue(team.windows.isEmpty)
-        XCTAssertEqual(team.note, "Usage limits are managed by your team.")
     }
 }

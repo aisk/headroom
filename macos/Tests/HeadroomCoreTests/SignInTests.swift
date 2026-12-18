@@ -78,8 +78,8 @@ final class CodexSignInTests: XCTestCase {
 
 final class GrokSignInTests: XCTestCase {
     func testLoginPromptIsAnAuthenticationFailure() {
-        XCTAssertTrue(GrokUsageProvider.isAuthenticationFailure("_x.ai/billing: Authentication required. Run `grok login`."))
-        XCTAssertFalse(GrokUsageProvider.isAuthenticationFailure("_x.ai/billing: internal error"))
+        XCTAssertTrue(GrokUsageParser.isAuthenticationFailure("Error: Not signed in."))
+        XCTAssertFalse(GrokUsageParser.isAuthenticationFailure("Error: request timed out"))
     }
 }
 

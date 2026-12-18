@@ -17,7 +17,7 @@ public struct JsonRpcError: Error, LocalizedError, Sendable {
 }
 
 /// A CLI child process speaking newline-delimited JSON-RPC 2.0 over stdin/stdout
-/// (used by `codex app-server` and `grok agent stdio`).
+/// (used by `codex app-server`).
 public final class JsonRpcProcess: @unchecked Sendable {
     private let process: ChildProcess
     private let name: String
