@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Helpers shared by every provider script (SPEC §6). They behave like built-ins. -->
+<module>
+
+  <!-- The value when it is a string, else null. Used to read optional JSON fields. -->
+  <let name="as-string">
+    <fn params="value"><if><is-string><get name="value"/></is-string><get name="value"/></if></fn>
+  </let>
+
+  <!-- The value when it is a finite number, else null. -->
+  <let name="as-number">
+    <fn params="value"><if><is-number><get name="value"/></is-number><get name="value"/></if></fn>
+  </let>
+
+  <!-- The value when it is a map, else null. -->
+  <let name="as-map">
+    <fn params="value"><if><is-map><get name="value"/></is-map><get name="value"/></if></fn>
+  </let>
+
+  <!-- The value when it is a list, else an empty list. -->
+  <let name="as-list">
+    <fn params="value"><if><is-list><get name="value"/></is-list><get name="value"/><list/></if></fn>
+  </let>
+
+  <!-- Whether text contains any of the markers, ignoring ASCII case. -->
+  <let name="has-marker">
+    <fn params="text markers">
+      <any>
+        <get name="markers"/>
+        <fn params="marker"><contains ignore-case="true"><get name="text"/><get name="marker"/></contains></fn>
+      </any>
+    </fn>
+  </let>
+
+</module>

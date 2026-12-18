@@ -1,0 +1,469 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tests>
+
+  <!-- §3.1 Text -->
+  <test name="text between elements is one literal and keeps inline spaces">
+    <run><str>Failed: <s>x</s> done</str></run>
+    <expect><s>Failed: x done</s></expect>
+  </test>
+  <test name="whitespace with line breaks around text is trimmed">
+    <run>
+      <str>
+        hello
+      </str>
+    </run>
+    <expect><s>hello</s></expect>
+  </test>
+  <test name="entities and comments do not split text">
+    <run><len><list>a &amp; <!-- note --> b</list></len></run>
+    <expect><num>1</num></expect>
+  </test>
+  <test name="CDATA is kept exactly">
+    <run><str><![CDATA[  <raw>  ]]></str></run>
+    <expect><s>  &lt;raw&gt;  </s></expect>
+  </test>
+  <test name="s keeps whitespace">
+    <run><len><s>  a  </s></len></run>
+    <expect><num>5</num></expect>
+  </test>
+
+  <!-- §3.3 Scope -->
+  <test name="let binds for the rest of the block">
+    <run><let name="x"><num>1</num></let><let name="y"><add><get name="x"/><num>1</num></add></let><get name="y"/></run>
+    <expect><num>2</num></expect>
+  </test>
+  <test name="let rebinding reads the outer value">
+    <run>
+      <let name="text"><s>  a  </s></let>
+      <let name="text"><trim><get name="text"/></trim></let>
+      <get name="text"/>
+    </run>
+    <expect><s>a</s></expect>
+  </test>
+  <test name="a function can call itself">
+    <run>
+      <let name="fact">
+        <fn params="n">
+          <if><le><get name="n"/><num>1</num></le><num>1</num><mul><get name="n"/><fact><sub><get name="n"/><num>1</num></sub></fact></mul></if>
+        </fn>
+      </let>
+      <fact><num>5</num></fact>
+    </run>
+    <expect><num>120</num></expect>
+  </test>
+  <test name="closures capture their scope">
+    <run>
+      <let name="adder"><fn params="a"><fn params="b"><add><get name="a"/><get name="b"/></add></fn></fn></let>
+      <let name="add2"><adder><num>2</num></adder></let>
+      <add2><num>3</num></add2>
+    </run>
+    <expect><num>5</num></expect>
+  </test>
+  <test name="a later binding does not change an earlier closure">
+    <run>
+      <let name="x"><num>1</num></let>
+      <let name="f"><fn params=""><get name="x"/></fn></let>
+      <let name="x"><num>2</num></let>
+      <f/>
+    </run>
+    <expect><num>1</num></expect>
+  </test>
+  <test name="built-in names are reserved">
+    <run><let name="lines"><s>x</s></let></run>
+    <error kind="script" contains="reserved"/>
+  </test>
+  <test name="prelude names are reserved">
+    <run><fn params="as-string"><null/></fn></run>
+    <error kind="script" contains="reserved"/>
+  </test>
+  <test name="unknown attributes are rejected">
+    <run><contains ignorecase="true"><s>a</s><s>a</s></contains></run>
+    <error kind="script" contains="unknown attribute"/>
+  </test>
+  <test name="unknown elements fail when evaluated">
+    <run><frobnicate/></run>
+    <error kind="script" contains="unknown element"/>
+  </test>
+  <test name="user functions check arity">
+    <run><let name="f"><fn params="a"><get name="a"/></fn></let><f/></run>
+    <error kind="script" contains="arguments"/>
+  </test>
+  <test name="let is only allowed in blocks">
+    <run><list><let name="x"><num>1</num></let></list></run>
+    <error kind="script" contains="block"/>
+  </test>
+
+  <!-- §4 Special forms -->
+  <test name="map keys are element names">
+    <run><map><a><num>1</num></a><b>text</b></map></run>
+    <expect><put><put><map/><s>a</s><num>1</num></put><s>b</s><s>text</s></put></expect>
+  </test>
+  <test name="get follows paths and gives null for anything missing">
+    <run>
+      <let name="m"><json-parse><s>{"a":{"b":[10,20]},"s":"x"}</s></json-parse></let>
+      <list>
+        <get name="m" path="a.b.1"/>
+        <get name="m" path="a.c"/>
+        <get name="m" path="a.b.9"/>
+        <get name="m" path="a.b.x"/>
+        <get name="m" path="s.length"/>
+      </list>
+    </run>
+    <expect><list><num>20</num><null/><null/><null/><null/></list></expect>
+  </test>
+  <test name="unbound variables are script errors">
+    <run><get name="nope"/></run>
+    <error kind="script" contains="unbound"/>
+  </test>
+  <test name="if with two children gives null on false">
+    <run><if><false/><num>1</num></if></run>
+    <expect><null/></expect>
+  </test>
+  <test name="cond picks the first true case">
+    <run><cond><case><false/><num>1</num></case><case><num>0</num><num>2</num></case><else><num>3</num></else></cond></run>
+    <expect><num>2</num></expect>
+  </test>
+  <test name="and and or return the deciding value">
+    <run><list><and><num>1</num><s>x</s></and><or><null/><s>y</s></or><and><num>1</num><null/><s>z</s></and><or/></list></run>
+    <expect><list><s>x</s><s>y</s><null/><null/></list></expect>
+  </test>
+  <test name="for maps and drops nulls">
+    <run>
+      <for name="x" index="i">
+        <list><num>1</num><num>2</num><num>3</num></list>
+        <when><ne><get name="x"/><num>2</num></ne><str><get name="i"/>:<get name="x"/></str></when>
+      </for>
+    </run>
+    <expect><list><s>0:1</s><s>2:3</s></list></expect>
+  </test>
+  <test name="call applies a computed function">
+    <run><call><fn params="a b"><sub><get name="a"/><get name="b"/></sub></fn><num>5</num><num>3</num></call></run>
+    <expect><num>2</num></expect>
+  </test>
+
+  <!-- §3.5, §4 Errors -->
+  <test name="fail concatenates its message">
+    <run><fail kind="sign-in">Run <s>login</s> now <num>2</num></fail></run>
+    <error kind="sign-in" message="Run login now 2"/>
+  </test>
+  <test name="catch binds the error">
+    <run><try><fail kind="rpc">boom</fail><catch name="e"><str><get name="e" path="kind"/>/<get name="e" path="message"/></str></catch></try></run>
+    <expect><s>rpc/boom</s></expect>
+  </test>
+  <test name="catch kinds filter errors">
+    <run><try><fail kind="timeout">slow</fail><catch name="e" kinds="rpc">caught</catch></try></run>
+    <error kind="timeout" message="slow"/>
+  </test>
+  <test name="script errors are never caught">
+    <run><try><get name="nope"/><catch>caught</catch></try></run>
+    <error kind="script"/>
+  </test>
+  <test name="finally runs and keeps the value">
+    <run>
+      <try><num>1</num><finally><num>2</num></finally></try>
+    </run>
+    <expect><num>1</num></expect>
+  </test>
+  <test name="an error in finally replaces the original">
+    <run><try><fail>first</fail><finally><fail>second</fail></finally></try></run>
+    <error kind="general" message="second"/>
+  </test>
+  <test name="raise rethrows a caught error">
+    <run><try><fail kind="rpc">boom</fail><catch name="e"><raise><get name="e"/></raise></catch></try></run>
+    <error kind="rpc" message="boom"/>
+  </test>
+  <test name="a script cannot fail with kind script">
+    <run><fail kind="script">x</fail></run>
+    <error kind="script" contains="cannot raise"/>
+  </test>
+  <test name="deep recursion is a script error">
+    <run><let name="loop"><fn params="n"><loop><get name="n"/></loop></fn></let><loop><num>1</num></loop></run>
+    <error kind="script" contains="deeper than 256"/>
+  </test>
+
+  <!-- §2 Values -->
+  <test name="truthiness">
+    <run><list><not><num>0</num></not><not><s/></not><not><list/></not><not><null/></not><not><false/></not></list></run>
+    <expect><list><false/><false/><false/><true/><true/></list></expect>
+  </test>
+  <test name="values of different types are never equal">
+    <run><list><eq><s>0</s><num>0</num></eq><eq><num>1</num><num>1.0</num></eq></list></run>
+    <expect><list><false/><true/></list></expect>
+  </test>
+  <test name="maps compare without order">
+    <run><eq><map><a><num>1</num></a><b><num>2</num></b></map><map><b><num>2</num></b><a><num>1</num></a></map></eq></run>
+    <expect><true/></expect>
+  </test>
+  <test name="strings compare by scalars, not canonical equivalence">
+    <run><eq><s>&#233;</s><s>e&#769;</s></eq></run>
+    <expect><false/></expect>
+  </test>
+  <test name="number text form follows ECMAScript">
+    <run>
+      <join>
+        <list>
+          <num>42</num><num>-3</num><num>0.5</num><num>1e21</num><num>1e-7</num><num>123456789012345680000</num>
+          <num>0.000001</num><num>1.5e-10</num><div><num>1</num><num>3</num></div><num>-0</num><num>100</num>
+        </list>
+        <s> </s>
+      </join>
+    </run>
+    <expect><s>42 -3 0.5 1e+21 1e-7 123456789012345680000 0.000001 1.5e-10 0.3333333333333333 0 100</s></expect>
+  </test>
+  <test name="lists have no text form">
+    <run><str><list/></str></run>
+    <error kind="script" contains="text form"/>
+  </test>
+
+  <!-- §5.1 Numbers -->
+  <test name="arithmetic">
+    <run>
+      <list>
+        <mod><num>-7</num><num>3</num></mod>
+        <floor><num>-1.5</num></floor>
+        <round><num>2.5</num></round>
+        <round><num>-2.5</num></round>
+        <clamp><num>150</num><num>0</num><num>100</num></clamp>
+        <is-integer><num>3</num></is-integer>
+        <is-integer><num>3.5</num></is-integer>
+      </list>
+    </run>
+    <expect><list><num>-1</num><num>-2</num><num>3</num><num>-3</num><num>100</num><true/><false/></list></expect>
+  </test>
+  <test name="division by zero">
+    <run><div><num>1</num><num>0</num></div></run>
+    <error kind="script" contains="division by zero"/>
+  </test>
+  <test name="comparisons need matching types">
+    <run><lt><num>1</num><s>2</s></lt></run>
+    <error kind="script"/>
+  </test>
+  <test name="string comparison by scalars">
+    <run><list><lt><s>B</s><s>a</s></lt><lt><s>abc</s><s>abd</s></lt><ge><s>b</s><s>b</s></ge></list></run>
+    <expect><list><true/><true/><true/></list></expect>
+  </test>
+
+  <!-- §5.2 Collections -->
+  <test name="collections">
+    <run>
+      <let name="l"><list><num>1</num><num>2</num><num>3</num></list></let>
+      <list>
+        <len><get name="l"/></len>
+        <first><get name="l"/></first>
+        <last><list/></last>
+        <slice><get name="l"/><num>1</num></slice>
+        <slice><get name="l"/><num>-5</num><num>2</num></slice>
+        <append><get name="l"/><num>4</num></append>
+        <concat><get name="l"/><list><num>9</num></list></concat>
+        <flatten><list><list><num>1</num></list><list/><list><num>2</num></list></list></flatten>
+        <range><num>3</num></range>
+        <index-of><get name="l"/><num>3</num></index-of>
+        <at><get name="l"/><num>5</num></at>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <num>3</num><num>1</num><null/>
+        <list><num>2</num><num>3</num></list>
+        <list><num>1</num><num>2</num></list>
+        <list><num>1</num><num>2</num><num>3</num><num>4</num></list>
+        <list><num>1</num><num>2</num><num>3</num><num>9</num></list>
+        <list><num>1</num><num>2</num></list>
+        <list><num>0</num><num>1</num><num>2</num></list>
+        <num>2</num><null/>
+      </list>
+    </expect>
+  </test>
+  <test name="higher-order functions">
+    <run>
+      <let name="l"><list><num>1</num><num>2</num><num>3</num><num>4</num></list></let>
+      <let name="even"><fn params="x"><eq><mod><get name="x"/><num>2</num></mod><num>0</num></eq></fn></let>
+      <list>
+        <any><get name="l"/><get name="even"/></any>
+        <all><get name="l"/><get name="even"/></all>
+        <all><list/><get name="even"/></all>
+        <find><get name="l"/><get name="even"/></find>
+        <find-index><get name="l"/><get name="even"/></find-index>
+        <fold><get name="l"/><num>0</num><fn params="a x"><add><get name="a"/><get name="x"/></add></fn></fold>
+      </list>
+    </run>
+    <expect><list><true/><false/><true/><num>2</num><num>1</num><num>10</num></list></expect>
+  </test>
+  <test name="put keeps key positions">
+    <run><keys><put><map><a><num>1</num></a><b><num>2</num></b></map><s>a</s><num>3</num></put></keys></run>
+    <expect><list><s>a</s><s>b</s></list></expect>
+  </test>
+
+  <!-- §5.3 Strings -->
+  <test name="string helpers">
+    <run>
+      <list>
+        <contains ignore-case="true"><s>Hello World</s><s>WORLD</s></contains>
+        <starts-with><s>abc</s><s>ab</s></starts-with>
+        <ends-with ignore-case="true"><s>abc</s><s>BC</s></ends-with>
+        <lower><s>ÄbC</s></lower>
+        <upper><s>straße</s></upper>
+        <capitalize><s>max</s></capitalize>
+        <capitalize><s>  </s></capitalize>
+        <trim><s>&#9; x &#10;</s></trim>
+        <trim-end><s> x </s></trim-end>
+        <lines><s>a&#13;&#10;b&#10;c&#13;d</s></lines>
+        <split><s>a,,b</s><s>,</s></split>
+        <join><list><s>a</s><num>1</num><null/></list><s>-</s></join>
+        <len><s>né😀</s></len>
+        <slice><s>né😀x</s><num>1</num><num>3</num></slice>
+        <index-of><s>abcabc</s><s>c</s></index-of>
+        <last-index-of><s>abcabc</s><s>c</s></last-index-of>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <true/><true/><true/>
+        <s>Äbc</s><s>STRAßE</s><s>Max</s><null/><s>x</s><s> x</s>
+        <list><s>a</s><s>b</s><s>c</s><s>d</s></list>
+        <list><s>a</s><s/><s>b</s></list>
+        <s>a-1-</s>
+        <num>3</num><s>é😀</s><num>2</num><num>5</num>
+      </list>
+    </expect>
+  </test>
+  <test name="first-line">
+    <run>
+      <list>
+        <first-line><s>&#10;  &#10;  second line  &#10;third</s></first-line>
+        <first-line><s>   </s></first-line>
+        <first-line><null/></first-line>
+      </list>
+    </run>
+    <expect><list><s>second line</s><null/><null/></list></expect>
+  </test>
+  <test name="strip-ansi">
+    <run><strip-ansi><json-parse><s>"\u001b[1mbold\u001b[0m \u001b]8;;http://x\u0007link\u001b]8;;\u0007"</s></json-parse></strip-ansi></run>
+    <expect><s>bold link</s></expect>
+  </test>
+  <test name="to-number follows the number grammar">
+    <run>
+      <list>
+        <to-number><s> 12.5 </s></to-number>
+        <to-number><s>+3e2</s></to-number>
+        <to-number><s>nan</s></to-number>
+        <to-number><s>.5</s></to-number>
+        <to-number><s>0x10</s></to-number>
+        <to-number><num>3</num></to-number>
+      </list>
+    </run>
+    <expect><list><num>12.5</num><num>300</num><null/><null/><null/><null/></list></expect>
+  </test>
+
+  <!-- §5.3 JSON -->
+  <test name="json keeps object order and the first position of duplicate keys">
+    <run><keys><json-parse><s>{"b":1,"a":2,"b":3}</s></json-parse></keys></run>
+    <expect><list><s>b</s><s>a</s></list></expect>
+  </test>
+  <test name="json duplicate keys keep the last value">
+    <run><let name="m"><json-parse><s>{"b":1,"a":2,"b":3}</s></json-parse></let><get name="m" path="b"/></run>
+    <expect><num>3</num></expect>
+  </test>
+  <test name="json round trip">
+    <run><to-json><json-parse><s>{"z":[1,2.5,true,null,"q\"\n\u0001é"],"a":{}}</s></json-parse></to-json></run>
+    <expect><s>{"z":[1,2.5,true,null,"q\"\n\u0001é"],"a":{}}</s></expect>
+  </test>
+  <test name="invalid json">
+    <run><json-parse><s>{"a":}</s></json-parse></run>
+    <error kind="general" message="invalid JSON"/>
+  </test>
+  <test name="json surrogate pairs">
+    <run><len><json-parse><s>"\ud83d\ude00"</s></json-parse></len></run>
+    <expect><num>1</num></expect>
+  </test>
+
+  <!-- §5.4 Regular expressions -->
+  <test name="match gives named groups">
+    <run><match pattern="(?&lt;pct&gt;[0-9]+)% (?&lt;kind&gt;used|left)(?&lt;extra&gt;!)?"><s>at 23% used today</s></match></run>
+    <expect><put><put><put><map/><s>0</s><s>23% used</s></put><s>pct</s><s>23</s></put><s>kind</s><s>used</s></put></expect>
+  </test>
+  <test name="scan finds all matches">
+    <run>
+      <for name="m">
+        <scan pattern="(?&lt;n&gt;[0-9]+)"><s>a1 b22 c333</s></scan>
+        <get name="m" path="n"/>
+      </for>
+    </run>
+    <expect><list><s>1</s><s>22</s><s>333</s></list></expect>
+  </test>
+  <test name="regex options">
+    <run>
+      <list>
+        <test pattern="^b$" multiline="true"><s>a&#10;b</s></test>
+        <test pattern="^b$"><s>a&#10;b</s></test>
+        <test pattern="a.b" dotall="true"><s>a&#10;b</s></test>
+        <test pattern="ABC" ignore-case="true"><s>xabcx</s></test>
+      </list>
+    </run>
+    <expect><list><true/><false/><true/><true/></list></expect>
+  </test>
+  <test name="replace is literal">
+    <run><replace pattern="[0-9]+"><s>a1b22</s><s>$0</s></replace></run>
+    <expect><s>a$0b$0</s></expect>
+  </test>
+
+  <!-- §5.5 Time and versions -->
+  <test name="version">
+    <run>
+      <list>
+        <version><s>claude 2.1 (Claude Code)</s></version>
+        <version><s>none</s></version>
+        <version-compare><s>1.1.11</s><s>1.1.9</s></version-compare>
+        <version-compare><s>2.0.0</s><s>2.0</s></version-compare>
+      </list>
+    </run>
+    <expect><list><s>2.1.0</s><null/><num>1</num><num>0</num></list></expect>
+  </test>
+  <test name="now" now="2026-11-01T12:34:56Z">
+    <run><now/></run>
+    <expect><s>2026-11-01T12:34:56Z</s></expect>
+  </test>
+  <test name="parse-time">
+    <run>
+      <list>
+        <parse-time><s>2026-11-07T15:15:30.123456789Z</s></parse-time>
+        <parse-time><s>2026-11-07T15:15:30+09:00</s></parse-time>
+        <parse-time><s>2026-11-07T15:15:30</s></parse-time>
+        <parse-time><num>1762528530.9</num></parse-time>
+        <parse-time><s>1762528530</s></parse-time>
+        <parse-time><s>tomorrow</s></parse-time>
+        <parse-time><null/></parse-time>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <s>2026-11-07T15:15:30Z</s><s>2026-11-07T06:15:30Z</s><s>2026-11-07T15:15:30Z</s>
+        <s>2025-11-07T15:15:30Z</s><s>2025-11-07T15:15:30Z</s><null/><null/>
+      </list>
+    </expect>
+  </test>
+  <test name="parse-reset with a zone" now="2026-11-01T00:00:00Z" zone="UTC">
+    <run>
+      <list>
+        <parse-reset><s>resets Nov 5, 7pm (Asia/Tokyo)</s></parse-reset>
+        <parse-reset><s>Resets 11:30pm (Europe/Paris)</s></parse-reset>
+        <parse-reset><s>resets Nov 5 at 7:30pm</s></parse-reset>
+        <parse-reset><s>resets 3am</s></parse-reset>
+        <parse-reset><s>resets soon</s></parse-reset>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <s>2026-11-05T10:00:00Z</s><s>2026-11-01T22:30:00Z</s><s>2026-11-05T19:30:00Z</s><s>2026-11-01T03:00:00Z</s><null/>
+      </list>
+    </expect>
+  </test>
+  <test name="parse-reset uses the local zone and rolls the year" now="2026-12-31T00:00:00Z" zone="Asia/Tokyo">
+    <run><list><parse-reset><s>resets Jan 2, 9am</s></parse-reset><parse-reset><s>resets 8am</s></parse-reset></list></run>
+    <expect><list><s>2027-01-02T00:00:00Z</s><s>2026-12-31T23:00:00Z</s></list></expect>
+  </test>
+  <test name="probes are unavailable without a host probe">
+    <run><grok-usage/></run>
+    <error kind="script" contains="not available"/>
+  </test>
+</tests>
