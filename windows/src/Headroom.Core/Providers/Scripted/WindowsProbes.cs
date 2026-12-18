@@ -5,7 +5,6 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Headroom.Core.Cli;
-using Headroom.Core.Providers.Claude;
 using Headroom.Core.Script;
 using Headroom.Core.Usage;
 
@@ -24,6 +23,7 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
     private static readonly Cli Claude = new("claude", null, "Claude Code", (2, 0, 0), TimeSpan.FromSeconds(15));
     private static readonly Cli Codex = new("codex", null, "Codex CLI", null, TimeSpan.Zero);
 
+    private const string ClaudeProbeDirectoryName = "ClaudeProbe";
     private const string ClaudeProbeSettings = """{"remoteControlAtStartup":false,"disableAllHooks":true}""";
 
     private readonly Dictionary<string, string> _located = new(StringComparer.Ordinal);
@@ -64,7 +64,7 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
 
         if (_claudeRan)
         {
-            ClaudeUsageProvider.CleanupProbeTranscripts(ClaudeUsageProvider.ProbeDirectory);
+            CleanupClaudeTranscripts(ClaudeProbeDirectory);
         }
     }
 
@@ -109,7 +109,7 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
         if (ReferenceEquals(cli, Claude))
         {
             _claudeRan = true;
-            return (ClaudeUsageProvider.ProbeDirectory, environment);
+            return (ClaudeProbeDirectory, environment);
         }
 
         return (null, environment);
@@ -217,6 +217,55 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
 
     // Claude Code
 
+    /// <summary>The directory the Claude probes run in, created on first use: <c>%LOCALAPPDATA%\Headroom\ClaudeProbe</c>.</summary>
+    private static string ClaudeProbeDirectory
+    {
+        get
+        {
+            var directory = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Headroom", ClaudeProbeDirectoryName);
+            Directory.CreateDirectory(directory);
+            return directory;
+        }
+    }
+
+    /// <summary>Claude Code names a project folder after its path with every character that is not an ASCII letter or digit replaced by "-".</summary>
+    internal static string ClaudeProjectName(string probeDirectory) =>
+        string.Concat(Path.GetFullPath(probeDirectory).Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-'));
+
+    /// <summary>
+    /// Claude Code records every run as a project transcript. Remove the ones created by the probe directory so
+    /// background polling does not clutter the user's history.
+    /// </summary>
+    private static void CleanupClaudeTranscripts(string probeDirectory)
+    {
+        try
+        {
+            var configDirectory = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+            if (string.IsNullOrWhiteSpace(configDirectory))
+            {
+                configDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+            }
+
+            var projectName = ClaudeProjectName(probeDirectory);
+            // Only ever delete the folder that belongs to our own probe directory.
+            if (!projectName.EndsWith("-Headroom-" + ClaudeProbeDirectoryName, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var projectDirectory = Path.Combine(configDirectory, "projects", projectName);
+            if (Directory.Exists(projectDirectory))
+            {
+                Directory.Delete(projectDirectory, recursive: true);
+            }
+        }
+        catch (Exception)
+        {
+            // Best effort; a leftover transcript is harmless.
+        }
+    }
+
     private ScriptMap ClaudeAuthStatus()
     {
         RequireVersion(Claude, "claude-auth-status");
@@ -227,7 +276,7 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
     {
         RequireVersion(Claude, "claude-usage");
         var context = Context(Claude);
-        var settings = Path.Combine(ClaudeUsageProvider.ProbeDirectory, "probe-settings.json");
+        var settings = Path.Combine(ClaudeProbeDirectory, "probe-settings.json");
         File.WriteAllText(settings, ClaudeProbeSettings);
         context.Environment["NO_COLOR"] = "1";
         // --strict-mcp-config skips the user's MCP servers; the settings disable hooks and remote control

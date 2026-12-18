@@ -1,7 +1,3 @@
-using Headroom.Core.Providers.Antigravity;
-using Headroom.Core.Providers.Claude;
-using Headroom.Core.Providers.Codex;
-using Headroom.Core.Providers.Grok;
 using Headroom.Core.Providers.Scripted;
 using Headroom.Core.Settings;
 using Headroom.Core.Usage;
@@ -55,10 +51,10 @@ public partial class App : Application
         _settings = _settingsStore.Load();
         _monitor = new UsageMonitor((IUsageProvider[])
         [
-            ScriptProvider("antigravity", () => new AntigravityUsageProvider()),
-            ScriptProvider("claude", () => new ClaudeUsageProvider()),
-            ScriptProvider("codex", () => new CodexUsageProvider()),
-            ScriptProvider("grok", () => new GrokUsageProvider()),
+            ScriptProvider("antigravity", "Antigravity"),
+            ScriptProvider("claude", "Claude"),
+            ScriptProvider("codex", "Codex"),
+            ScriptProvider("grok", "Grok"),
         ]);
         _viewModel = new MainViewModel(_monitor, DispatcherQueue.GetForCurrentThread());
         ApplySettings();
@@ -85,7 +81,7 @@ public partial class App : Application
     }
 
     /// <summary>A provider implemented by a bundled script (<c>core/providers/&lt;id&gt;.xml</c>).</summary>
-    private static IUsageProvider ScriptProvider(string id, Func<IUsageProvider> fallback)
+    private static IUsageProvider ScriptProvider(string id, string displayName)
     {
         try
         {
@@ -93,9 +89,9 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            // A broken bundle is a build bug; fall back to the native provider so the app keeps working.
+            // A broken bundle is a build bug; show it in the panel rather than hiding the tool.
             System.Diagnostics.Debug.WriteLine($"Headroom: could not load the {id} script: {ex}");
-            return fallback();
+            return new UnavailableUsageProvider(id, displayName, $"Headroom could not load its {displayName} script.");
         }
     }
 

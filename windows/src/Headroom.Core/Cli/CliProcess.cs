@@ -163,23 +163,4 @@ public static class CliProcess
         return line.Length <= maxLength ? line : line[..maxLength] + "…";
     }
 
-    /// <summary>Parses the leading "major.minor.patch" from version output.</summary>
-    public static Version? ParseVersion(string? text)
-    {
-        if (text is null)
-        {
-            return null;
-        }
-
-        var match = System.Text.RegularExpressions.Regex.Match(text, @"(\d+)\.(\d+)(?:\.(\d+))?");
-        if (!match.Success)
-        {
-            return null;
-        }
-
-        return new Version(
-            int.Parse(match.Groups[1].Value),
-            int.Parse(match.Groups[2].Value),
-            match.Groups[3].Success ? int.Parse(match.Groups[3].Value) : 0);
-    }
 }

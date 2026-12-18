@@ -49,7 +49,7 @@ final class MacProbeSession: @unchecked Sendable {
             try? FileManager.default.removeItem(at: agyDirectory)
         }
         if claudeRan {
-            ClaudeUsageProvider.cleanupProbeTranscripts(claudeProbeDirectory)
+            Self.cleanupClaudeTranscripts(claudeProbeDirectory)
         }
     }
 
@@ -169,6 +169,33 @@ final class MacProbeSession: @unchecked Sendable {
         let directory = AppPaths.supportDirectory.appendingPathComponent(Self.claudeProbeDirectoryName, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
+    }
+
+    /// Claude Code names a project folder after its path with every non-alphanumeric character replaced by "-".
+    static func claudeProjectName(_ probeDirectory: URL) -> String {
+        let path = probeDirectory.standardizedFileURL.path
+        return String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+    }
+
+    /// Claude Code records every run as a project transcript. Remove the ones created by the probe directory
+    /// so background polling does not clutter the user's history.
+    static func cleanupClaudeTranscripts(_ probeDirectory: URL) {
+        var configDirectory = ProcessInfo.processInfo.environment["CLAUDE_CONFIG_DIR"] ?? ""
+        if configDirectory.trimmingCharacters(in: .whitespaces).isEmpty {
+            configDirectory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude").path
+        }
+
+        let projectName = claudeProjectName(probeDirectory)
+        // Only ever delete the folder that belongs to our own probe directory.
+        guard projectName.hasSuffix("-Headroom-" + claudeProbeDirectoryName) else {
+            return
+        }
+
+        let projectDirectory = URL(fileURLWithPath: configDirectory)
+            .appendingPathComponent("projects", isDirectory: true)
+            .appendingPathComponent(projectName, isDirectory: true)
+        // Best effort; a leftover transcript is harmless.
+        try? FileManager.default.removeItem(at: projectDirectory)
     }
 
     private func claudeAuthStatus() async throws -> Value {

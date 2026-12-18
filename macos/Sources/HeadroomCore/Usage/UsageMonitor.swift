@@ -145,9 +145,6 @@ public final class UsageMonitor {
                 // The account may have changed or signed out; never keep showing its old quota.
                 state.snapshot = nil
             }
-        } catch let error as JsonRpcError {
-            state.error = error.message
-            state.needsSignIn = false
         } catch {
             if isDisposed { return }
             state.error = "Unexpected error: \(error.localizedDescription)"

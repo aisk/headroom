@@ -38,7 +38,7 @@ enum HeadroomProfile {
         let engine = ScriptEngine(profile: name)
         engine.register("parse-reset", 1, 1) { call in
             let context = call.interpreter.context
-            let date = ClaudeResetParser.tryParse(
+            let date = ScriptResetParser.tryParse(
                 try call.string(0), now: context?.now() ?? Date(), localTimeZone: context?.timeZone ?? .current)
             return date.map { .string(ScriptTime.format($0)) } ?? .null
         }

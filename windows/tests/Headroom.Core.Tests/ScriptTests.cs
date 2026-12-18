@@ -164,6 +164,11 @@ public class ScriptTests
     }
 
     [Fact]
+    public void ClaudeProjectNameMatchesClaudeCode() =>
+        Assert.Equal("C--Users-me-AppData-Local-Headroom-ClaudeProbe",
+            WindowsProbeSession.ClaudeProjectName(@"C:\Users\me\AppData\Local\Headroom\ClaudeProbe"));
+
+    [Fact]
     public void BundledScriptsLoad()
     {
         foreach (var id in new[] { "antigravity", "claude", "codex", "grok" })

@@ -28,10 +28,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         settings = settingsStore.load()
         monitor = UsageMonitor(providers: [
-            scriptProvider("antigravity", fallback: AntigravityUsageProvider()),
-            scriptProvider("claude", fallback: ClaudeUsageProvider()),
-            scriptProvider("codex", fallback: CodexUsageProvider()),
-            scriptProvider("grok", fallback: GrokUsageProvider()),
+            scriptProvider("antigravity", displayName: "Antigravity"),
+            scriptProvider("claude", displayName: "Claude"),
+            scriptProvider("codex", displayName: "Codex"),
+            scriptProvider("grok", displayName: "Grok"),
         ])
         model = MainViewModel(monitor: monitor)
         statusItem = StatusItemController(model: model)
@@ -59,14 +59,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A provider implemented by a bundled script (`core/providers/<id>.xml`).
-    private func scriptProvider(_ id: String, fallback: any UsageProvider) -> any UsageProvider {
+    private func scriptProvider(_ id: String, displayName: String) -> any UsageProvider {
         switch ScriptCatalog.loadProvidersBlocking([id]) {
         case .success(let providers):
             return providers[0]
         case .failure(let error):
-            // A broken bundle is a build bug; fall back to the native provider so the app keeps working.
+            // A broken bundle is a build bug; show it in the panel rather than hiding the tool.
             NSLog("Headroom: could not load the \(id) script: \(error)")
-            return fallback
+            return UnavailableUsageProvider(
+                id: id, displayName: displayName, message: "Headroom could not load its \(displayName) script.")
         }
     }
 
