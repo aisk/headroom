@@ -9,7 +9,7 @@ Headroom never talks to vendor servers itself and never reads your credentials. 
 | Antigravity | `agy -p /usage --output-format json` |
 | Claude Code | `claude auth status --json`, then `claude /usage` |
 | Codex | `codex app-server` (`account/rateLimits/read`) |
-| Grok | `grok agent stdio` (`_x.ai/billing`) |
+| Grok | `grok usage --json` (older CLI: `grok agent stdio` / `_x.ai/billing`) |
 
 Old CLI versions that might treat `/usage` as a prompt are skipped, and signed-out CLIs are not polled repeatedly.
 

@@ -283,3 +283,32 @@ final class CliProcessTests: XCTestCase {
         }
     }
 }
+
+final class GrokModernUsageTests: XCTestCase {
+    private func result(_ code: Int32, _ output: String = "", _ error: String = "") -> CliResult {
+        CliResult(exitCode: code, standardOutput: output, standardError: error)
+    }
+
+    func testRealUsageResponse() throws {
+        let output = #"{"status":"ok","plan":"Premium","period":"weekly","usedPercent":27.583965330444205,"resetsAt":"2026-12-20T20:40:39Z","payAsYouGo":{"mode":"unlimited","usedCents":0},"partialFailure":null}"#
+        let snapshot = try XCTUnwrap(GrokUsageProvider.parseUsageResult(result(0, output), now: epoch))
+        XCTAssertEqual(snapshot.plan, "Premium")
+        XCTAssertEqual(snapshot.windows.first?.label, "Weekly")
+        XCTAssertEqual(try XCTUnwrap(snapshot.windows.first?.usedPercent), 27.583965330444205, accuracy: 0.000000001)
+        XCTAssertEqual(snapshot.windows.first?.resetsAt, ISO8601DateFormatter().date(from: "2026-12-20T20:40:39Z"))
+        XCTAssertNil(snapshot.note)
+    }
+
+    func testOnlyExplicitUnsupportedCommandFallsBack() throws {
+        XCTAssertNil(try GrokUsageProvider.parseUsageResult(result(1, "", "error: unknown command 'usage'"), now: epoch))
+        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(1, "", "error: unknown option '--json'"), now: epoch))
+        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(1, "", "Error: Not signed in."), now: epoch)) {
+            XCTAssertEqual(($0 as? UsageProviderError)?.kind, .signInRequired)
+        }
+        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(1, "", "The background service is too old for the shell route"), now: epoch))
+        XCTAssertThrowsError(try GrokUsageProvider.parseUsageResult(result(0, "invalid JSON"), now: epoch))
+        let team = try XCTUnwrap(GrokUsageProvider.parseUsageResult(result(0, "Usage limits are managed by your team."), now: epoch))
+        XCTAssertTrue(team.windows.isEmpty)
+        XCTAssertEqual(team.note, "Usage limits are managed by your team.")
+    }
+}
