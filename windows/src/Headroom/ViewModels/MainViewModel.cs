@@ -51,7 +51,9 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Opening the panel refreshes data older than two minutes.</summary>
     public bool RefreshOnOpen { get; set; } = true;
 
-    public string NoProvidersText => Providers.Any(p => p.State.IsInstalled && !p.State.IsEnabled)
+    public string NoProvidersText => Providers.Count == 0
+        ? "Headroom could not find its provider scripts."
+        : Providers.Any(p => p.State.IsInstalled && !p.State.IsEnabled)
         ? "All installed tools are turned off. Right-click the tray icon and choose Settings to show them."
         : $"No supported CLI found. Install one of these and sign in: {string.Join(", ", Providers.Select(p => p.State.Provider.DisplayName))}.";
 
