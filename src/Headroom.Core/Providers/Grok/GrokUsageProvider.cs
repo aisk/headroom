@@ -24,6 +24,17 @@ public sealed class GrokUsageProvider : IUsageProvider
         var executable = CliLocator.Find("grok")
             ?? throw new UsageProviderException("Grok CLI not found. Install Grok Build and run `grok login`.");
 
+        var versionResult = await CliProcess.RunAsync(
+            CliProcess.CreateStartInfo(executable, ["--version"]), RequestTimeout, cancellationToken)
+            .ConfigureAwait(false);
+        if (GrokCliResponse.IsModern(versionResult))
+        {
+            var result = await CliProcess.RunAsync(
+                CliProcess.CreateStartInfo(executable, ["usage", "--json"]), RequestTimeout, cancellationToken)
+                .ConfigureAwait(false);
+            return GrokCliResponse.ParseUsage(result, DateTimeOffset.Now);
+        }
+
         await using var rpc = JsonRpcProcess.Start(executable, ["agent", "stdio"], "grok agent");
 
         await rpc.RequestAsync(
@@ -52,6 +63,6 @@ public sealed class GrokUsageProvider : IUsageProvider
 
     // Grok's billing handler asks for `grok login` verbatim when no credentials are cached.
     internal static bool IsAuthenticationFailure(string message) =>
-        new[] { "authentication required", "grok login", "not authenticated", "unauthenticated", "unauthorized", "not logged in" }
+        new[] { "authentication required", "grok login", "not authenticated", "unauthenticated", "unauthorized", "not logged in", "not signed in" }
             .Any(m => message.Contains(m, StringComparison.OrdinalIgnoreCase));
 }

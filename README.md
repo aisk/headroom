@@ -29,7 +29,7 @@ For each tool, Headroom runs one of these commands or protocols, which the CLI p
 | Antigravity | `agy -p /usage --output-format json`: the CLI's built-in usage report. |
 | Claude Code | `claude auth status --json` to check the login, then `claude /usage`: the same `/usage` command you can type in Claude Code. |
 | Codex | `codex app-server`: the JSON-RPC server Codex provides for editor integrations, queried with `account/read` and `account/rateLimits/read`. |
-| Grok | `grok agent stdio`: Grok's Agent Client Protocol server, queried with its `_x.ai/billing` method. |
+| Grok | `grok usage --json`; older CLIs fall back to `grok agent stdio` and its `_x.ai/billing` method. |
 
 Tools whose CLI is not installed are hidden. By default, usage refreshes every 5 minutes, when the panel is opened with data older than 2 minutes, or on demand from the refresh button or the tray menu. All of this can be changed in Settings.
 
