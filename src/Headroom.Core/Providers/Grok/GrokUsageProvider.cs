@@ -1,17 +1,16 @@
-using System.Text.Json.Nodes;
 using Headroom.Core.Cli;
 using Headroom.Core.Usage;
 
 namespace Headroom.Core.Providers.Grok;
 
 /// <summary>
-/// Reads Grok Build billing through the CLI's Agent Client Protocol server (<c>grok agent stdio</c>)
-/// and its <c>_x.ai/billing</c> extension. No session is created and no prompt is sent.
+/// Reads Grok usage through the official non-interactive report: <c>grok usage --json</c>.
+/// The report is a local subcommand, so no session is created and no prompt is sent.
 /// </summary>
 public sealed class GrokUsageProvider : IUsageProvider
 {
-    private static readonly TimeSpan InitializeTimeout = TimeSpan.FromSeconds(30);
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(20);
+    // `grok usage` ships with the 2.0 CLI. Older builds might treat "usage" as a prompt, so they are not supported.
+    private static readonly Version MinimumVersion = new(2, 0, 0);
 
     public string Id => "grok";
 
@@ -25,44 +24,25 @@ public sealed class GrokUsageProvider : IUsageProvider
             ?? throw new UsageProviderException("Grok CLI not found. Install Grok Build and run `grok login`.");
 
         var versionResult = await CliProcess.RunAsync(
-            CliProcess.CreateStartInfo(executable, ["--version"]), RequestTimeout, cancellationToken)
-            .ConfigureAwait(false);
-        if (GrokCliResponse.IsModern(versionResult))
-        {
-            var result = await CliProcess.RunAsync(
-                CliProcess.CreateStartInfo(executable, ["usage", "--json"]), RequestTimeout, cancellationToken)
-                .ConfigureAwait(false);
-            return GrokCliResponse.ParseUsage(result, DateTimeOffset.Now);
-        }
-
-        await using var rpc = JsonRpcProcess.Start(executable, ["agent", "stdio"], "grok agent");
-
-        await rpc.RequestAsync(
-            "initialize",
-            new JsonObject { ["protocolVersion"] = 1, ["clientCapabilities"] = new JsonObject() },
-            InitializeTimeout,
+            CliProcess.CreateStartInfo(executable, ["--version"]),
+            TimeSpan.FromSeconds(15),
             cancellationToken).ConfigureAwait(false);
-
-        JsonNode? billing;
-        try
+        var version = CliProcess.ParseVersion(versionResult.StandardOutput);
+        if (version is null)
         {
-            billing = await rpc.RequestAsync("_x.ai/billing", new JsonObject(), RequestTimeout, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (JsonRpcErrorException ex) when (ex.Code == JsonRpcErrorException.MethodNotFound)
-        {
-            throw new UsageProviderException("This Grok CLI version does not expose billing; run `grok update`.", ex);
-        }
-        catch (JsonRpcErrorException ex) when (IsAuthenticationFailure(ex.Message))
-        {
-            throw new UsageProviderException("Not signed in to Grok. Run `grok login`.", ex, UsageErrorKind.SignInRequired);
+            throw new UsageProviderException("Could not determine the Grok CLI version; skipping the usage report.");
         }
 
-        return GrokBillingParser.Parse(billing, DateTimeOffset.Now);
+        if (version < MinimumVersion)
+        {
+            throw new UsageProviderException(
+                $"Grok CLI {version} is too old for usage reports; run `grok update` to get {MinimumVersion} or later.");
+        }
+
+        var result = await CliProcess.RunAsync(
+            CliProcess.CreateStartInfo(executable, ["usage", "--json"]),
+            TimeSpan.FromSeconds(30),
+            cancellationToken).ConfigureAwait(false);
+        return GrokUsageParser.Parse(result.StandardOutput, DateTimeOffset.Now, result.ExitCode, result.StandardError);
     }
-
-    // Grok's billing handler asks for `grok login` verbatim when no credentials are cached.
-    internal static bool IsAuthenticationFailure(string message) =>
-        new[] { "authentication required", "grok login", "not authenticated", "unauthenticated", "unauthorized", "not logged in", "not signed in" }
-            .Any(m => message.Contains(m, StringComparison.OrdinalIgnoreCase));
 }
