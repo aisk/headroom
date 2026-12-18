@@ -1,21 +1,18 @@
-"""Loading the prelude and provider scripts, running `<fetch>` and reading its result (SPEC §1, §7, §9)."""
+"""The embedding interface (SPEC §6): engines, host functions, preludes, modules and calls."""
 
 from __future__ import annotations
 
 import sys
 import threading
-import time
-from dataclasses import dataclass, field
-from typing import AbstractSet, Callable, Dict, List, Optional, TypeVar
+from typing import AbstractSet, Callable, Dict, List, Optional, Sequence, TypeVar
 
-from . import timefmt
-from .builtins import all_builtins
-from .document import SPECIAL_FORMS, Element, parse_document, validate_block
-from .host import Host
-from .interpreter import Builtin, Env, Interpreter
-from .values import Cancelled, ScriptError, ScriptFunction, ScriptMap, Value, type_name
+from .builtins import standard_library
+from .context import Context
+from .document import SPECIAL_FORMS, Element, Node, parse_document, validate_block
+from .interpreter import Builtin, Env, Implementation, Interpreter
+from .values import ScriptError, ScriptFunction, Value
 
-FETCH_DEADLINE = 180.0
+LANGUAGE_VERSION = "1"
 
 # Calls nest 256 deep and each one is several Python frames, so scripts run on a thread with a big stack.
 _STACK_SIZE = 256 * 1024 * 1024
@@ -49,201 +46,124 @@ def run_deep(body: Callable[[], T]) -> T:
     return outcome["value"]  # type: ignore[return-value]
 
 
-def _let_children(root: Element) -> List[Element]:
-    lets: List[Element] = []
-    for node in root.children:
-        if not isinstance(node, Element) or node.name != "let":
-            raise root.error(f"<{root.name}> may only contain <let> elements here")
-        if "name" not in node.attributes:
-            raise node.error("<let> needs a name")
-        lets.append(node)
-    return lets
+class Module:
+    """A loaded module: its top-level bindings, readable and callable by name."""
+
+    def __init__(self, file: str, lets: Dict[str, Element], env: Env) -> None:
+        self.file = file
+        self._lets = lets
+        self._env = env
+
+    @property
+    def names(self) -> List[str]:
+        return list(self._lets)
+
+    def has(self, name: str) -> bool:
+        return name in self._lets
+
+    def get(self, name: str) -> Value:
+        if name not in self._lets:
+            raise KeyError(name)
+        return self._env.lookup(name)[1]
+
+    def call(self, name: str, args: Sequence[Value], context: Context) -> Value:
+        """Calls a top-level function; errors are ScriptError, cancellation is Cancelled."""
+        function = self.get(name)
+        if not isinstance(function, ScriptFunction):
+            raise ScriptError.script(f"{self.file}: {name} is not a function")
+        at = self._lets[name]
+        return run_deep(lambda: Interpreter(context).apply(function, list(args), Element(name, {}, at.file, at.line)))
 
 
-class Library:
-    """The built-ins and the prelude, shared by every provider script."""
+class Engine:
+    """Built-ins, registered host functions and preludes, shared by every module loaded with it."""
 
-    def __init__(self, builtins: Dict[str, Builtin], global_env: Env, reserved: AbstractSet[str]) -> None:
-        self.builtins = builtins
-        self.global_env = global_env
-        self.reserved = reserved
+    def __init__(self, profile: Optional[str] = None) -> None:
+        self.profile = profile
+        self.functions: Dict[str, Builtin] = standard_library()
+        self._builtin_env = Env(None, {})
+        self._global_env = Env(self._builtin_env, {})
+        self._loaded_module = False
+        self._sealed = False
 
-    @staticmethod
-    def load(prelude: bytes, file: str = "prelude.xml") -> Library:
-        builtins = all_builtins()
-        builtin_env = Env(None, {name: ScriptFunction(name, builtin=b) for name, b in builtins.items()})
-        base_reserved = set(SPECIAL_FORMS) | set(builtins)
+    def register(
+        self,
+        name: str,
+        min_args: int,
+        max_args: Optional[int],
+        run: Optional[Implementation] = None,
+        *,
+        attributes: AbstractSet[str] = frozenset(),
+        effectful: bool = False,
+    ) -> None:
+        """Adds a host function (SPEC §6.1). Effectful ones may leave `run` to each call's context."""
+        if self._sealed:
+            raise ValueError("register host functions before loading documents")
+        if name in SPECIAL_FORMS or name in self.functions:
+            raise ValueError(f"{name} is already defined")
+        if run is None and not effectful:
+            raise ValueError(f"pure host function {name} needs an implementation")
+        self.functions[name] = Builtin(name, min_args, max_args, frozenset(attributes), effectful, run)
 
-        root = parse_document(prelude, file)
+    @property
+    def global_env(self) -> Env:
+        return self._global_env
+
+    @property
+    def reserved(self) -> AbstractSet[str]:
+        return set(SPECIAL_FORMS) | set(self.functions) | set(self._global_env.table)
+
+    def _seal(self) -> None:
+        if not self._sealed:
+            self._sealed = True
+            for name, builtin in self.functions.items():
+                self._builtin_env.table[name] = ScriptFunction(name, builtin=builtin)
+
+    def _parse(self, data: bytes, file: str) -> List[Element]:
+        """Parses a module and runs the static checks; returns its <let> elements."""
+        self._seal()
+        root = parse_document(data, file)
         if root.name != "module":
-            raise root.error("the prelude's root must be <module>")
-        lets = _let_children(root)
-        validate_block(root.children, base_reserved, builtins)
+            raise root.error("the root must be <module>")
+        unknown = sorted(name for name in root.attributes if name not in ("lang", "profile"))
+        if unknown:
+            raise root.error(f"unknown attribute {unknown[0]} on <module>")
+        lang = root.attributes.get("lang")
+        if lang != LANGUAGE_VERSION:
+            raise root.error(f"lang must be {LANGUAGE_VERSION}, not {lang or 'missing'}")
+        profile = root.attributes.get("profile")
+        if profile != self.profile:
+            expected = f"profile {self.profile}" if self.profile else "no profile"
+            raise root.error(f"this host runs modules with {expected}, not {profile or 'none'}")
+        lets: List[Element] = []
+        for node in root.children:
+            if not isinstance(node, Element) or node.name != "let":
+                raise root.error("<module> may only contain <let> elements")
+            if "name" not in node.attributes:
+                raise node.error("<let> needs a name")
+            lets.append(node)
+        validate_block(lets, self.reserved, self.functions)
+        return lets
 
-        prelude_env = run_deep(lambda: Interpreter(None).eval_bindings(lets, Env(builtin_env)))
-        # Flatten the prelude's bindings into one table: the global scope.
-        table: Dict[str, Value] = {}
+    def load_prelude(self, data: bytes, file: str) -> None:
+        """Loads a module whose bindings join the global scope. Preludes come before every other module."""
+        if self._loaded_module:
+            raise ValueError("load preludes before modules")
+        lets = self._parse(data, file)
+        scope = run_deep(lambda: Interpreter(None).eval_bindings(lets, Env(self._global_env)))
         for element in lets:
             name = element.attributes["name"]
-            table[name] = prelude_env.lookup(name)[1]
-        return Library(builtins, Env(builtin_env, table), frozenset(base_reserved | set(table)))
+            self._global_env.table[name] = scope.lookup(name)[1]
 
-    def load_provider(self, data: bytes, file: str) -> ProviderDocument:
-        root = parse_document(data, file)
-        if root.name != "provider":
-            raise root.error("the root must be <provider>")
-        allowed = {"id", "name", "binary", "override-env", "pause-when-signed-out"}
-        unknown = sorted(name for name in root.attributes if name not in allowed)
-        if unknown:
-            raise root.error(f"unknown attribute {unknown[0]} on <provider>")
-        attributes = root.attributes
-        if "id" not in attributes or "name" not in attributes or "binary" not in attributes:
-            raise root.error("<provider> needs id, name and binary")
-        pause_text = attributes.get("pause-when-signed-out", "false")
-        if pause_text not in ("true", "false"):
-            raise root.error(f"pause-when-signed-out must be true or false, not {pause_text}")
+    def load(self, data: bytes, file: str) -> Module:
+        """Loads a module: checks it and evaluates its bindings, with effectful functions unavailable."""
+        self._loaded_module = True
+        lets = self._parse(data, file)
+        env = run_deep(lambda: Interpreter(None).eval_bindings(lets, Env(self._global_env)))
+        return Module(file, {element.attributes["name"]: element for element in lets}, env)
 
-        fetch = root.children[-1] if root.children else None
-        if not isinstance(fetch, Element) or fetch.name != "fetch":
-            raise root.error("<provider> must end with <fetch>")
-        if fetch.attributes:
-            raise fetch.error("<fetch> takes no attributes")
-        lets: List[Element] = []
-        for node in root.children[:-1]:
-            if not isinstance(node, Element) or node.name != "let" or "name" not in node.attributes:
-                raise root.error("<provider> may only contain <let> elements before <fetch>")
-            lets.append(node)
-        validate_block(root.children[:-1], self.reserved, self.builtins)
-        validate_block(fetch.children, self.reserved, self.builtins)
-
-        module_env = run_deep(lambda: Interpreter(None).eval_bindings(lets, Env(self.global_env)))
-        return ProviderDocument(
-            id=attributes["id"],
-            name=attributes["name"],
-            binary=attributes["binary"],
-            override_env=attributes.get("override-env"),
-            pause_when_signed_out=pause_text == "true",
-            fetch=fetch,
-            module_env=module_env,
-        )
-
-
-@dataclass
-class Window:
-    label: str
-    used: float
-    group: Optional[str] = None
-    resets_at: Optional[float] = None
-    reset_text: Optional[str] = None
-
-
-@dataclass
-class Snapshot:
-    fetched_at: float
-    windows: List[Window] = field(default_factory=list)
-    account: Optional[str] = None
-    plan: Optional[str] = None
-    note: Optional[str] = None
-
-
-class UsageError(Exception):
-    """A provider's failure as the frontend shows it."""
-
-    def __init__(self, message: str, sign_in: bool = False) -> None:
-        super().__init__(message)
-        self.message = message
-        self.sign_in = sign_in
-
-
-@dataclass
-class ProviderDocument:
-    id: str
-    name: str
-    binary: str
-    override_env: Optional[str]
-    pause_when_signed_out: bool
-    fetch: Element
-    module_env: Env
-
-    def evaluate(self, host: Host) -> Value:
-        """Evaluates `<fetch>` and returns its raw value."""
-        return run_deep(lambda: Interpreter(host).eval_block(self.fetch.children, Env(self.module_env)))
-
-    def fetch_snapshot(self, host: Host) -> Snapshot:
-        """Runs `<fetch>` with the fetch deadline and converts the result."""
-        if host.deadline is None:
-            host.deadline = time.monotonic() + FETCH_DEADLINE
-        try:
-            value = self.evaluate(host)
-        except ScriptError as error:
-            if error.kind == "script" and host.log is not None:
-                host.log(error.message)
-            raise UsageError(error.message, sign_in=error.kind == "sign-in") from None
-        except Cancelled:
-            raise UsageError(f"{self.name} did not finish its usage check within {int(FETCH_DEADLINE)}s.") from None
-        try:
-            return snapshot(value, host.now())
-        except ScriptError as error:
-            if host.log is not None:
-                host.log(f"{self.fetch.file}: {error.message}")
-            raise UsageError(error.message) from None
-
-
-# MARK: - Results (SPEC §7)
-
-
-def _check_keys(entries: ScriptMap, allowed: AbstractSet[str], what: str) -> None:
-    for key in entries:
-        if key not in allowed:
-            raise ScriptError.script(f"unknown {what} key {key}")
-
-
-def _optional_string(entries: ScriptMap, key: str) -> Optional[str]:
-    value = entries.get(key)
-    if value is None or isinstance(value, str):
-        return value
-    raise ScriptError.script(f"{key} must be a string or null, not {type_name(value)}")
-
-
-def _window(entries: ScriptMap) -> Window:
-    _check_keys(entries, {"label", "used", "group", "resets-at", "reset-text"}, "window")
-    label, used = entries.get("label"), entries.get("used")
-    if not isinstance(label, str):
-        raise ScriptError.script("a window needs a string label")
-    if not isinstance(used, float) or isinstance(used, bool):
-        raise ScriptError.script("a window needs a number used")
-    resets_at: Optional[float] = None
-    text = _optional_string(entries, "resets-at")
-    if text is not None:
-        resets_at = timefmt.parse_formatted(text)
-        if resets_at is None:
-            raise ScriptError.script(f"resets-at must be YYYY-MM-DDTHH:MM:SSZ, not {text}")
-    return Window(
-        label=label,
-        used=min(max(used, 0.0), 100.0),
-        group=_optional_string(entries, "group"),
-        resets_at=resets_at,
-        reset_text=_optional_string(entries, "reset-text"),
-    )
-
-
-def snapshot(value: Value, fetched_at: float) -> Snapshot:
-    if not isinstance(value, dict):
-        raise ScriptError.script(f"<fetch> must return a map, not {type_name(value)}")
-    _check_keys(value, {"windows", "account", "plan", "note"}, "result")
-    windows: List[Window] = []
-    items = value.get("windows")
-    if isinstance(items, list):
-        for item in items:
-            if not isinstance(item, dict):
-                raise ScriptError.script("a window must be a map")
-            windows.append(_window(item))
-    elif items is not None:
-        raise ScriptError.script("windows must be a list")
-    return Snapshot(
-        fetched_at=fetched_at,
-        windows=windows,
-        account=_optional_string(value, "account"),
-        plan=_optional_string(value, "plan"),
-        note=_optional_string(value, "note"),
-    )
+    def evaluate(self, block: Sequence[Node], context: Context) -> Value:
+        """Checks and evaluates a block in a fresh scope inside the global scope (used by tests)."""
+        self._seal()
+        validate_block(block, self.reserved, self.functions)
+        return run_deep(lambda: Interpreter(context).eval_block(block, Env(self._global_env)))

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
+import decimal
 import math
 import re
 import time
 from typing import AbstractSet, Callable, Dict, List, Optional
 
 from . import jsonvalue, regex, timefmt
-from .host import PROBE_NAMES
-from .interpreter import Builtin, Call
+from .interpreter import MAX_ITEMS, Builtin, Call
 from .values import (
     ScriptError,
     ScriptFunction,
@@ -18,7 +18,6 @@ from .values import (
     ascii_upper,
     checked_number,
     equals,
-    first_line,
     is_number,
     parse_number,
     split_lines,
@@ -37,18 +36,18 @@ def _define(
     max_args: Optional[int],
     run: Callable[[Call], Value],
     attributes: AbstractSet[str] = frozenset(),
-    host: bool = False,
 ) -> None:
-    table[name] = Builtin(name, min_args, max_args, frozenset(attributes), host, run)
+    table[name] = Builtin(name, min_args, max_args, frozenset(attributes), False, run)
 
 
-def all_builtins() -> Table:
+def standard_library() -> Table:
+    """The built-in functions of SPEC §5."""
     table: Table = {}
     _values(table)
     _collections(table)
     _strings(table)
     _regex(table)
-    _host(table)
+    _time(table)
     return table
 
 
@@ -102,7 +101,11 @@ def _values(t: Table) -> None:
     _define(t, "mul", 2, 2, lambda c: checked_number(c.number(0) * c.number(1)))
     _define(t, "div", 2, 2, _div)
     _define(t, "mod", 2, 2, _mod)
+    _define(t, "min", 1, None, lambda c: min(c.number(i) for i in range(len(c.args))))
+    _define(t, "max", 1, None, lambda c: max(c.number(i) for i in range(len(c.args))))
+    _define(t, "abs", 1, 1, lambda c: abs(c.number(0)))
     _define(t, "floor", 1, 1, lambda c: checked_number(float(math.floor(c.number(0)))))
+    _define(t, "ceil", 1, 1, lambda c: checked_number(float(math.ceil(c.number(0)))))
     _define(t, "round", 1, 1, lambda c: checked_number(_round_half_away(c.number(0))))
     _define(t, "clamp", 3, 3, lambda c: min(max(c.number(0), c.number(1)), c.number(2)))
     _define(t, "is-integer", 1, 1, lambda c: is_number(c.args[0]) and float(c.args[0]).is_integer())  # type: ignore[arg-type]
@@ -140,6 +143,47 @@ def _put(call: Call) -> Value:
     result = dict(call.map(0))
     result[call.string(1)] = call.args[2]
     return result
+
+
+def _remove(call: Call) -> Value:
+    key = call.string(1)
+    return {k: v for k, v in call.map(0).items() if k != key}
+
+
+def _merge(call: Call) -> Value:
+    result: Dict[str, Value] = {}
+    for index in range(len(call.args)):
+        result.update(call.map(index))
+    return result
+
+
+def _range(call: Call) -> Value:
+    count = call.integer(0)
+    if count > MAX_ITEMS:
+        raise ScriptError.script(f"a list has more than {MAX_ITEMS} items")
+    return [float(i) for i in range(max(count, 0))]
+
+
+def _sort_keys(call: Call, keys: List[Value]) -> None:
+    """Sort keys must be all numbers or all strings (SPEC §5.2)."""
+    if all(is_number(key) for key in keys) or all(isinstance(key, str) for key in keys):
+        return
+    raise ScriptError.script(f"<{call.element.name}> sorts numbers or strings, not a mix")
+
+
+def _sort(call: Call) -> Value:
+    items = call.list(0)
+    _sort_keys(call, items)
+    return sorted(items, key=lambda item: item)  # type: ignore[arg-type,return-value]
+
+
+def _sort_by(call: Call) -> Value:
+    items = call.list(0)
+    f = call.function(1)
+    keys = [call.call(f, [item]) for item in items]
+    _sort_keys(call, keys)
+    order = sorted(range(len(items)), key=lambda i: keys[i])  # type: ignore[arg-type,return-value]
+    return [items[i] for i in order]
 
 
 def _concat(call: Call) -> Value:
@@ -212,17 +256,23 @@ def _fold(call: Call) -> Value:
 def _collections(t: Table) -> None:
     _define(t, "len", 1, 1, _len)
     _define(t, "at", 2, 2, _at)
+    _define(t, "has-key", 2, 2, lambda c: c.string(1) in c.map(0))
     _define(t, "put", 3, 3, _put)
+    _define(t, "remove", 2, 2, _remove)
     _define(t, "keys", 1, 1, lambda c: list(c.map(0).keys()))
+    _define(t, "values", 1, 1, lambda c: list(c.map(0).values()))
+    _define(t, "merge", 0, None, _merge)
     _define(t, "append", 2, 2, lambda c: c.list(0) + [c.args[1]])
     _define(t, "concat", 0, None, _concat)
     _define(t, "flatten", 1, 1, _flatten)
-    _define(t, "range", 1, 1, lambda c: [float(i) for i in range(max(c.integer(0), 0))])
+    _define(t, "range", 1, 1, _range)
     _define(t, "first", 1, 1, lambda c: c.list(0)[0] if c.list(0) else None)
     _define(t, "last", 1, 1, lambda c: c.list(0)[-1] if c.list(0) else None)
     _define(t, "slice", 2, 3, _slice)
     _define(t, "index-of", 2, 2, lambda c: _index_of(c, last=False))
     _define(t, "last-index-of", 2, 2, lambda c: _index_of(c, last=True))
+    _define(t, "sort", 1, 1, _sort)
+    _define(t, "sort-by", 2, 2, _sort_by)
     _define(t, "any", 2, 2, _any)
     _define(t, "all", 2, 2, _all)
     _define(t, "find", 2, 2, _find)
@@ -273,8 +323,20 @@ def _join(call: Call) -> Value:
     return call.string(1).join(text_form(item) for item in call.list(0))
 
 
-def _first_line(call: Call) -> Value:
-    return first_line(call.optional_string(0))
+def _to_fixed(call: Call) -> Value:
+    value = call.number(0)
+    digits = call.integer(1)
+    if not 0 <= digits <= 20:
+        raise ScriptError.script("<to-fixed> takes 0 to 20 digits")
+    if abs(value) >= 1e21:
+        raise ScriptError.script("<to-fixed> needs a number below 1e21 in magnitude")
+    with decimal.localcontext() as context:
+        context.prec = 100
+        # Decimal(float) is the exact binary value; ROUND_HALF_UP rounds halves away from zero.
+        rounded = decimal.Decimal(value).quantize(decimal.Decimal(1).scaleb(-digits), rounding=decimal.ROUND_HALF_UP)
+    if rounded == 0:
+        rounded = abs(rounded)
+    return f"{rounded:f}"
 
 
 def _to_number(call: Call) -> Value:
@@ -295,9 +357,9 @@ def _strings(t: Table) -> None:
     _define(t, "lines", 1, 1, lambda c: list(split_lines(c.string(0))))
     _define(t, "split", 2, 2, _split)
     _define(t, "join", 2, 2, _join)
-    _define(t, "first-line", 1, 1, _first_line)
     _define(t, "strip-ansi", 1, 1, lambda c: _ANSI.sub("", c.string(0)))
     _define(t, "to-number", 1, 1, _to_number)
+    _define(t, "to-fixed", 2, 2, _to_fixed)
     _define(t, "to-json", 1, 1, lambda c: jsonvalue.encode(c.args[0]))
     _define(t, "json-parse", 1, 1, lambda c: jsonvalue.parse(c.string(0)))
 
@@ -342,24 +404,12 @@ def _regex(t: Table) -> None:
     _define(t, "replace", 2, 2, _replace, _REGEX_OPTIONS)
 
 
-# MARK: - Time, versions, logging and probes
-
-
-def _version(call: Call) -> Value:
-    found = timefmt.parse_version(call.optional_string(0))
-    return None if found is None else timefmt.version_text(found)
-
-
-def _version_compare(call: Call) -> Value:
-    a, b = timefmt.parse_version(call.string(0)), timefmt.parse_version(call.string(1))
-    if a is None or b is None:
-        raise ScriptError.script("<version-compare> needs two versions")
-    return -1.0 if a < b else (0.0 if a == b else 1.0)
+# MARK: - Time and logging
 
 
 def _now(call: Call) -> Value:
-    host = call.interpreter.host
-    return timefmt.format_time(host.now() if host is not None else time.time())
+    context = call.interpreter.context
+    return timefmt.format_time(context.now() if context is not None else time.time())
 
 
 def _parse_time(call: Call) -> Value:
@@ -367,38 +417,14 @@ def _parse_time(call: Call) -> Value:
     return None if seconds is None else timefmt.format_time(seconds)
 
 
-def _parse_reset(call: Call) -> Value:
-    host = call.interpreter.host
-    now = host.now() if host is not None else time.time()
-    zone = host.zone if host is not None else timefmt.local_zone()
-    seconds = timefmt.parse_reset(call.string(0), now, zone)
-    return None if seconds is None else timefmt.format_time(seconds)
-
-
 def _log(call: Call) -> Value:
-    host = call.interpreter.host
-    if host is not None and host.log is not None:
-        host.log("".join(text_form(arg) for arg in call.args))
+    context = call.interpreter.context
+    if context is not None and context.log is not None:
+        context.log("".join(text_form(arg) for arg in call.args))
     return None
 
 
-def _probe(name: str) -> Callable[[Call], Value]:
-    def run(call: Call) -> Value:
-        host = call.interpreter.host
-        probe = host.probes.get(name) if host is not None else None
-        if probe is None:
-            raise ScriptError.script(f"probe {name} is not available")
-        return probe()
-
-    return run
-
-
-def _host(t: Table) -> None:
-    _define(t, "version", 1, 1, _version)
-    _define(t, "version-compare", 2, 2, _version_compare)
+def _time(t: Table) -> None:
     _define(t, "now", 0, 0, _now)
     _define(t, "parse-time", 1, 1, _parse_time)
-    _define(t, "parse-reset", 1, 1, _parse_reset)
     _define(t, "log", 0, None, _log)
-    for name in PROBE_NAMES:
-        _define(t, name, 0, 0, _probe(name), host=True)

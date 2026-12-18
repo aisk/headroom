@@ -1,244 +1,148 @@
 import Foundation
 
-/// The built-ins and the prelude, shared by every provider script (SPEC §1).
-public final class ScriptLibrary: @unchecked Sendable {
-    let builtins: [String: ScriptBuiltin]
-    let globalEnv: ScriptEnv
-    let reserved: Set<String>
+/// The embedding interface (SPEC §6): built-ins, registered host functions and preludes, shared by every
+/// module loaded with the engine. Register host functions first, then load preludes, then modules.
+final class ScriptEngine: @unchecked Sendable {
+    static let languageVersion = "1"
 
-    private init(builtins: [String: ScriptBuiltin], globalEnv: ScriptEnv, reserved: Set<String>) {
-        self.builtins = builtins
-        self.globalEnv = globalEnv
-        self.reserved = reserved
+    let profile: String?
+    private(set) var functions: [String: ScriptBuiltin]
+    private let builtinEnv = ScriptEnv(parent: nil)
+    let globalEnv: ScriptEnv
+    private var preludeNames = Set<String>()
+    private var sealed = false
+    private var loadedModule = false
+
+    init(profile: String? = nil) {
+        self.profile = profile
+        functions = ScriptBuiltins.standardLibrary()
+        globalEnv = ScriptEnv(parent: builtinEnv)
     }
 
-    /// Loads the built-ins and evaluates `prelude.xml`.
-    public static func load(prelude: Data, file: String = "prelude.xml") async throws -> ScriptLibrary {
-        let builtins = ScriptBuiltins.all()
-        let builtinEnv = ScriptEnv(parent: nil)
-        for (name, builtin) in builtins {
+    /// Adds a host function (SPEC §6.1). Effectful ones may leave `run` to each call's context.
+    func register(
+        _ name: String, _ minArgs: Int, _ maxArgs: Int?, attributes: Set<String> = [], effectful: Bool = false,
+        _ run: ScriptImplementation? = nil
+    ) {
+        precondition(!sealed, "register host functions before loading documents")
+        precondition(ScriptValidator.specialForms[name] == nil && functions[name] == nil, "\(name) is already defined")
+        precondition(run != nil || effectful, "pure host function \(name) needs an implementation")
+        functions[name] = ScriptBuiltin(
+            name: name, minArgs: minArgs, maxArgs: maxArgs, attributes: attributes, effectful: effectful, run: run)
+    }
+
+    var reserved: Set<String> {
+        Set(ScriptValidator.specialForms.keys).union(functions.keys).union(preludeNames)
+    }
+
+    private func seal() {
+        guard !sealed else { return }
+        sealed = true
+        for (name, builtin) in functions {
             builtinEnv.set(name, .fn(ScriptFunction(name: name, body: .builtin(builtin))))
         }
-        let baseReserved = Set(ScriptValidator.specialForms.keys).union(builtins.keys)
-
-        let root = try ScriptDocumentParser.parse(prelude, file: file)
-        guard root.name == "module" else { throw root.error("the prelude's root must be <module>") }
-        let lets = try letChildren(of: root)
-        try ScriptValidator.validate(block: root.children, reserved: baseReserved, builtins: builtins)
-
-        let preludeEnv = try await ScriptInterpreter(host: nil).evalBindings(lets, ScriptEnv(parent: builtinEnv))
-        // Flatten the prelude's bindings into one table: the global scope.
-        let globalEnv = ScriptEnv(parent: builtinEnv)
-        var names = Set<String>()
-        for element in lets {
-            let name = element.attributes["name"]!
-            names.insert(name)
-            globalEnv.set(name, preludeEnv.lookup(name)!)
-        }
-        return ScriptLibrary(builtins: builtins, globalEnv: globalEnv, reserved: baseReserved.union(names))
     }
 
-    static func letChildren(of root: ScriptElement) throws -> [ScriptElement] {
-        try root.children.map { node in
+    /// Parses a module and runs the static checks; returns its `<let>` elements.
+    private func parse(_ data: Data, file: String) throws -> [ScriptElement] {
+        seal()
+        let root = try ScriptDocumentParser.parse(data, file: file)
+        guard root.name == "module" else { throw root.error("the root must be <module>") }
+        if let unknown = root.attributes.keys.sorted().first(where: { $0 != "lang" && $0 != "profile" }) {
+            throw root.error("unknown attribute \(unknown) on <module>")
+        }
+        let lang = root.attributes["lang"]
+        guard lang == Self.languageVersion else {
+            throw root.error("lang must be \(Self.languageVersion), not \(lang ?? "missing")")
+        }
+        let moduleProfile = root.attributes["profile"]
+        guard moduleProfile == profile else {
+            let expected = profile.map { "profile \($0)" } ?? "no profile"
+            throw root.error("this host runs modules with \(expected), not \(moduleProfile ?? "none")")
+        }
+        let lets = try root.children.map { node -> ScriptElement in
             guard case .element(let element) = node, element.name == "let" else {
-                throw root.error("<\(root.name)> may only contain <let> elements here")
+                throw root.error("<module> may only contain <let> elements")
             }
             guard element.attributes["name"] != nil else { throw element.error("<let> needs a name") }
             return element
         }
+        try ScriptValidator.validate(block: root.children, reserved: reserved, builtins: functions)
+        return lets
     }
 
-    /// Loads a provider document and evaluates its module scope.
-    public func loadProvider(_ data: Data, file: String) async throws -> ScriptProviderDocument {
-        let root = try ScriptDocumentParser.parse(data, file: file)
-        guard root.name == "provider" else { throw root.error("the root must be <provider>") }
-        let allowed: Set<String> = ["id", "name", "binary", "override-env", "pause-when-signed-out"]
-        if let unknown = root.attributes.keys.sorted().first(where: { !allowed.contains($0) }) {
-            throw root.error("unknown attribute \(unknown) on <provider>")
+    /// Loads a module whose bindings join the global scope. Preludes come before every other module.
+    func loadPrelude(_ data: Data, file: String) async throws {
+        precondition(!loadedModule, "load preludes before modules")
+        let lets = try parse(data, file: file)
+        let scope = try await ScriptInterpreter(context: nil).evalBindings(lets, ScriptEnv(parent: globalEnv))
+        for element in lets {
+            let name = element.attributes["name"]!
+            globalEnv.set(name, scope.lookup(name)!)
+            preludeNames.insert(name)
         }
-        guard let id = root.attributes["id"], let name = root.attributes["name"], let binary = root.attributes["binary"] else {
-            throw root.error("<provider> needs id, name and binary")
-        }
-        let pause: Bool
-        switch root.attributes["pause-when-signed-out"] {
-        case nil, "false": pause = false
-        case "true": pause = true
-        case let other?: throw root.error("pause-when-signed-out must be true or false, not \(other)")
-        }
+    }
 
-        guard case .element(let fetch)? = root.children.last, fetch.name == "fetch" else {
-            throw root.error("<provider> must end with <fetch>")
+    /// Loads a module: checks it and evaluates its bindings, with effectful functions unavailable.
+    func load(_ data: Data, file: String) async throws -> ScriptModule {
+        loadedModule = true
+        let lets = try parse(data, file: file)
+        let env = try await ScriptInterpreter(context: nil).evalBindings(lets, ScriptEnv(parent: globalEnv))
+        var bindings = [String: ScriptElement]()
+        for element in lets {
+            bindings[element.attributes["name"]!] = element
         }
-        guard fetch.attributes.isEmpty else { throw fetch.error("<fetch> takes no attributes") }
-        let moduleRoot = ScriptElement(name: "provider", attributes: [:], file: file, line: root.line)
-        let lets = try root.children.dropLast().map { node -> ScriptElement in
-            guard case .element(let element) = node, element.name == "let", element.attributes["name"] != nil else {
-                throw moduleRoot.error("<provider> may only contain <let> elements before <fetch>")
-            }
-            return element
-        }
-        try ScriptValidator.validate(block: root.children.dropLast(), reserved: reserved, builtins: builtins)
-        try ScriptValidator.validate(block: fetch.children, reserved: reserved, builtins: builtins)
+        return ScriptModule(file: file, lets: bindings, env: env)
+    }
 
-        let moduleEnv = try await ScriptInterpreter(host: nil).evalBindings(lets, ScriptEnv(parent: globalEnv))
-        return ScriptProviderDocument(
-            id: id, name: name, binary: binary, overrideEnvironmentVariable: root.attributes["override-env"],
-            pauseWhenSignedOut: pause, fetch: fetch, moduleEnv: moduleEnv)
+    /// Checks and evaluates a block in a fresh scope inside the global scope (used by tests).
+    func evaluate(_ block: [ScriptNode], context: ScriptContext) async throws -> Value {
+        seal()
+        try ScriptValidator.validate(block: block, reserved: reserved, builtins: functions)
+        return try await ScriptInterpreter(context: context).evalBlock(block, ScriptEnv(parent: globalEnv))
+    }
+}
+
+/// A loaded module: its top-level bindings, readable and callable by name.
+final class ScriptModule: @unchecked Sendable {
+    let file: String
+    private let lets: [String: ScriptElement]
+    private let env: ScriptEnv
+
+    init(file: String, lets: [String: ScriptElement], env: ScriptEnv) {
+        self.file = file
+        self.lets = lets
+        self.env = env
+    }
+
+    func has(_ name: String) -> Bool {
+        lets[name] != nil
+    }
+
+    func value(_ name: String) -> Value? {
+        lets[name] == nil ? nil : env.lookup(name)
+    }
+
+    /// Calls a top-level function. Errors are `ScriptError`; cancellation is the task's.
+    func call(_ name: String, _ args: [Value], context: ScriptContext) async throws -> Value {
+        guard let at = lets[name], case .fn(let function)? = env.lookup(name) else {
+            throw ScriptError.script("\(file): \(name) is not a function")
+        }
+        let element = ScriptElement(name: name, attributes: [:], file: at.file, line: at.line)
+        return try await ScriptInterpreter(context: context).apply(function, args, at: element)
     }
 }
 
 extension ScriptInterpreter {
     /// Evaluates `<let>` elements in order and returns the scope with all of them bound.
     func evalBindings(_ lets: [ScriptElement], _ env: ScriptEnv) async throws -> ScriptEnv {
-        var nodes = lets.map(ScriptNode.element)
-        // A trailing <get> of nothing is not needed: evaluate the block and capture the final scope.
         var scope = env
-        for node in nodes {
-            scope = try await bindingScope(node, scope)
+        for element in lets {
+            let name = element.attributes["name"]!
+            let reader = ScriptElement(name: "get", attributes: ["name": name], file: element.file, line: element.line)
+            let value = try await evalBlock([.element(element), .element(reader)], scope)
+            scope = ScriptEnv(parent: scope, name: name, value: value)
         }
-        nodes.removeAll()
         return scope
-    }
-
-    private func bindingScope(_ node: ScriptNode, _ env: ScriptEnv) async throws -> ScriptEnv {
-        guard case .element(let element) = node else { return env }
-        let name = element.attributes["name"]!
-        let value = try await evalBlock([.element(element), .element(Self.reader(name, element))], env)
-        return ScriptEnv(parent: env, name: name, value: value)
-    }
-
-    /// A synthetic `<get name="…"/>` used to read a binding right after its `<let>`.
-    private static func reader(_ name: String, _ at: ScriptElement) -> ScriptElement {
-        ScriptElement(name: "get", attributes: ["name": name], file: at.file, line: at.line)
-    }
-}
-
-/// A loaded provider script.
-public final class ScriptProviderDocument: @unchecked Sendable {
-    public let id: String
-    public let name: String
-    public let binary: String
-    public let overrideEnvironmentVariable: String?
-    public let pauseWhenSignedOut: Bool
-    let fetch: ScriptElement
-    let moduleEnv: ScriptEnv
-
-    static let deadline: TimeInterval = 180
-
-    init(
-        id: String, name: String, binary: String, overrideEnvironmentVariable: String?, pauseWhenSignedOut: Bool,
-        fetch: ScriptElement, moduleEnv: ScriptEnv
-    ) {
-        self.id = id
-        self.name = name
-        self.binary = binary
-        self.overrideEnvironmentVariable = overrideEnvironmentVariable
-        self.pauseWhenSignedOut = pauseWhenSignedOut
-        self.fetch = fetch
-        self.moduleEnv = moduleEnv
-    }
-
-    /// Evaluates `<fetch>` and returns its raw value.
-    func evaluate(host: ScriptHost) async throws -> Value {
-        try await ScriptInterpreter(host: host).evalBlock(fetch.children, ScriptEnv(parent: moduleEnv))
-    }
-
-    /// Runs `<fetch>` with the fetch deadline and converts the result (SPEC §7).
-    func fetchSnapshot(host: ScriptHost) async throws -> UsageSnapshot {
-        let value: Value
-        do {
-            value = try await withDeadline(Self.deadline) { try await self.evaluate(host: host) }
-        } catch let error as ScriptError {
-            if error.kind == "script" {
-                FileHandle.standardError.write(Data("[script] \(error.message)\n".utf8))
-            }
-            throw UsageProviderError(error.message, kind: error.kind == "sign-in" ? .signInRequired : .general)
-        }
-        do {
-            return try ScriptResult.snapshot(value, fetchedAt: host.now())
-        } catch let error as ScriptError {
-            FileHandle.standardError.write(Data("[script] \(fetch.file): \(error.message)\n".utf8))
-            throw UsageProviderError(error.message)
-        }
-    }
-
-    private func withDeadline(_ seconds: TimeInterval, _ body: @escaping () async throws -> Value) async throws -> Value {
-        let box = try await withThrowingTaskGroup(of: ValueBox?.self) { group in
-            group.addTask { ValueBox(value: try await body()) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                return nil
-            }
-            let first = try await group.next()!
-            group.cancelAll()
-            return first
-        }
-        guard let box else {
-            throw UsageProviderError("\(name) did not finish its usage check within \(Int(seconds))s.")
-        }
-        return box.value
-    }
-}
-
-/// Lets a non-Sendable value cross the task group boundary; it is only ever used by one task at a time.
-private struct ValueBox: @unchecked Sendable {
-    let value: Value
-}
-
-/// Converts the map returned by `<fetch>` into a snapshot (SPEC §7).
-enum ScriptResult {
-    static func snapshot(_ value: Value, fetchedAt: Date) throws -> UsageSnapshot {
-        guard case .map(let map) = value else {
-            throw ScriptError.script("<fetch> must return a map, not \(value.typeName)")
-        }
-        try checkKeys(map, allowed: ["windows", "account", "plan", "note"], what: "result")
-
-        var windows = [UsageWindow]()
-        switch map["windows"] ?? .null {
-        case .null:
-            break
-        case .list(let items):
-            for item in items {
-                guard case .map(let window) = item else { throw ScriptError.script("a window must be a map") }
-                windows.append(try self.window(window))
-            }
-        default:
-            throw ScriptError.script("windows must be a list")
-        }
-
-        return UsageSnapshot(
-            windows: windows, fetchedAt: fetchedAt,
-            account: try optionalString(map, "account"), plan: try optionalString(map, "plan"),
-            note: try optionalString(map, "note"))
-    }
-
-    private static func window(_ map: ScriptMap) throws -> UsageWindow {
-        try checkKeys(map, allowed: ["label", "used", "group", "resets-at", "reset-text"], what: "window")
-        guard case .string(let label)? = map["label"] else { throw ScriptError.script("a window needs a string label") }
-        guard case .number(let used)? = map["used"] else { throw ScriptError.script("a window needs a number used") }
-        var resetsAt: Date?
-        if let text = try optionalString(map, "resets-at") {
-            guard let date = ScriptHostBuiltins.parseFormatted(text) else {
-                throw ScriptError.script("resets-at must be YYYY-MM-DDTHH:MM:SSZ, not \(text)")
-            }
-            resetsAt = date
-        }
-        return UsageWindow(
-            group: try optionalString(map, "group"), label: label, usedPercent: min(max(used, 0), 100),
-            resetsAt: resetsAt, resetDescription: try optionalString(map, "reset-text"))
-    }
-
-    private static func checkKeys(_ map: ScriptMap, allowed: Set<String>, what: String) throws {
-        if let unknown = map.keys.first(where: { !allowed.contains($0) }) {
-            throw ScriptError.script("unknown \(what) key \(unknown)")
-        }
-    }
-
-    private static func optionalString(_ map: ScriptMap, _ key: String) throws -> String? {
-        switch map[key] {
-        case nil, .null?: return nil
-        case .string(let value)?: return value
-        case let other?: throw ScriptError.script("\(key) must be a string or null, not \(other.typeName)")
-        }
     }
 }

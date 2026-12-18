@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<provider-tests provider="codex">
+<module-tests module="codex" entry="fetch">
 
   <test name="parses primary, secondary and model-specific windows in document order">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map>
         <account><json-parse><s>{"account":{"type":"chatgpt","email":"me@example.com","planType":"plus"}}</s></json-parse></account>
         <rate-limits>
@@ -14,7 +14,7 @@
   "gpt-6":{"limitId":"gpt-6","limitName":"GPT-6","primary":{"usedPercent":150,"windowDurationMins":45}}}}]]></json-parse>
         </rate-limits>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows>
@@ -32,14 +32,14 @@
   </test>
 
   <test name="windows without durations, account plans and credits">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map>
         <account><json-parse><s>{"account":{"type":"chatgpt","planType":"pro"}}</s></json-parse></account>
         <rate-limits>
           <json-parse><s>{"rateLimits":{"primary":{"usedPercent":1},"secondary":{"usedPercent":2,"windowDurationMins":1440},"planType":" ","credits":{"hasCredits":true,"balance":12.5}}}</s></json-parse>
         </rate-limits>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows>
@@ -55,12 +55,12 @@
   </test>
 
   <test name="unlimited credits">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map>
         <rate-limits><json-parse><s>{"rateLimits":{"secondary":{"usedPercent":3},"credits":{"unlimited":true}}}</s></json-parse></rate-limits>
         <account-error><map><kind>rpc</kind><message>account/read: nope</message></map></account-error>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows><list><map><label>Weekly</label><used><num>3</num></used></map></list></windows>
@@ -70,64 +70,64 @@
   </test>
 
   <test name="a missing account requires sign-in">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map><account><json-parse><s>{"account":null,"requiresOpenaiAuth":true}</s></json-parse></account></map>
-    </probe>
+    </stub>
     <error kind="sign-in" message="Codex is not signed in. Run `codex login`."/>
   </test>
 
   <test name="an API key account has no plan limits">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map><account><json-parse><s>{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}</s></json-parse></account></map>
-    </probe>
+    </stub>
     <error kind="general" message="Codex is signed in with an API key; ChatGPT plan limits are only available after `codex login` with ChatGPT."/>
   </test>
 
   <test name="an authentication error from the rate limits requires sign-in">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map>
         <account><json-parse><s>{"account":{"type":"chatgpt"}}</s></json-parse></account>
         <rate-limits-error><map><kind>rpc</kind><message>account/rateLimits/read: unexpected status 401 Unauthorized</message></map></rate-limits-error>
       </map>
-    </probe>
+    </stub>
     <error kind="sign-in" message="Codex login expired or is invalid. Run `codex login`."/>
   </test>
 
   <test name="other rate limit errors are reported as they are">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map>
         <rate-limits-error><map><kind>rpc</kind><message>account/rateLimits/read: request to port 4012 failed</message></map></rate-limits-error>
       </map>
-    </probe>
+    </stub>
     <error kind="rpc" message="account/rateLimits/read: request to port 4012 failed"/>
   </test>
 
   <test name="a timeout is not mistaken for a sign-in problem">
-    <probe name="codex-usage">
+    <stub name="codex-usage">
       <map>
         <rate-limits-error><map><kind>timeout</kind><message>codex app-server did not answer account/rateLimits/read within 20s.</message></map></rate-limits-error>
       </map>
-    </probe>
+    </stub>
     <error kind="timeout" message="codex app-server did not answer account/rateLimits/read within 20s."/>
   </test>
 
   <test name="no rate limit data">
-    <probe name="codex-usage"><map><rate-limits><null/></rate-limits></map></probe>
+    <stub name="codex-usage"><map><rate-limits><null/></rate-limits></map></stub>
     <error kind="general" message="Codex returned no rate limit data."/>
   </test>
 
   <test name="no windows">
-    <probe name="codex-usage"><map><rate-limits><json-parse><s>{"rateLimits":{"primary":{}}}</s></json-parse></rate-limits></map></probe>
+    <stub name="codex-usage"><map><rate-limits><json-parse><s>{"rateLimits":{"primary":{}}}</s></json-parse></rate-limits></map></stub>
     <error kind="general" message="Codex reported no usage windows for this account."/>
   </test>
 
   <test name="a missing CLI gets install instructions">
-    <probe name="codex-usage"><fail kind="not-found">Codex CLI not found.</fail></probe>
+    <stub name="codex-usage"><fail kind="not-found">Codex CLI not found.</fail></stub>
     <error kind="general" message="Codex CLI not found. Install it and run `codex login`."/>
   </test>
 
   <test name="a failed start is reported">
-    <probe name="codex-usage"><fail>codex app-server exited: ERROR bad config</fail></probe>
+    <stub name="codex-usage"><fail>codex app-server exited: ERROR bad config</fail></stub>
     <error kind="general" message="codex app-server exited: ERROR bad config"/>
   </test>
-</provider-tests>
+</module-tests>

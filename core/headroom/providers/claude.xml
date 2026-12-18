@@ -4,7 +4,11 @@
   (probes claude-auth-status and claude-usage). /usage is a local slash command, so it sends no model prompt.
   The report is text, e.g. "Current week (all models): 7% used · resets Nov 5, 7pm (Asia/Tokyo)".
 -->
-<provider id="claude" name="Claude" binary="claude">
+<module lang="1" profile="headroom/1">
+
+  <let name="provider">
+    <map><id>claude</id><name>Claude</name><binary>claude</binary></map>
+  </let>
 
   <!-- Guard against old CLIs that might treat "/usage" as a prompt and spend tokens. -->
   <let name="min-version"><s>2.0.0</s></let>
@@ -246,36 +250,38 @@
     </fn>
   </let>
 
-  <fetch>
-    <let name="cli-version">
-      <try>
-        <claude-version/>
-        <catch kinds="not-found"><fail>Claude Code not found. Install it and run `claude` once to sign in.</fail></catch>
-      </try>
-    </let>
-    <when><is-null><get name="cli-version"/></is-null><fail>Could not determine the Claude Code version; skipping /usage.</fail></when>
-    <when>
-      <not><is-at-least><get name="cli-version"/><get name="min-version"/></is-at-least></not>
-      <fail>Claude Code <get name="cli-version"/> is too old for /usage; update to <get name="min-version"/> or later.</fail>
-    </when>
+  <let name="fetch">
+    <fn params="">
+      <let name="cli-version">
+        <try>
+          <claude-version/>
+          <catch kinds="not-found"><fail>Claude Code not found. Install it and run `claude` once to sign in.</fail></catch>
+        </try>
+      </let>
+      <when><is-null><get name="cli-version"/></is-null><fail>Could not determine the Claude Code version; skipping /usage.</fail></when>
+      <when>
+        <not><is-at-least><get name="cli-version"/><get name="min-version"/></is-at-least></not>
+        <fail>Claude Code <get name="cli-version"/> is too old for /usage; update to <get name="min-version"/> or later.</fail>
+      </when>
 
-    <!-- Check the local login first so a signed-out CLI never runs /usage. -->
-    <let name="auth-run"><claude-auth-status/></let>
-    <let name="auth"><parse-auth-status><get name="auth-run" path="stdout"/></parse-auth-status></let>
-    <when>
-      <and><get name="auth"/><not><get name="auth" path="logged-in"/></not></and>
-      <fail kind="sign-in">Claude Code is not signed in. Run `claude` and use /login.</fail>
-    </when>
-    <when>
-      <and><get name="auth"/><not><is-subscription><get name="auth"/></is-subscription></not></and>
-      <fail>Claude Code is signed in with <or><get name="auth" path="auth-method"/><get name="auth" path="api-provider"/><s>a non-subscription login</s></or>; plan usage is only available for claude.ai subscriptions.</fail>
-    </when>
+      <!-- Check the local login first so a signed-out CLI never runs /usage. -->
+      <let name="auth-run"><claude-auth-status/></let>
+      <let name="auth"><parse-auth-status><get name="auth-run" path="stdout"/></parse-auth-status></let>
+      <when>
+        <and><get name="auth"/><not><get name="auth" path="logged-in"/></not></and>
+        <fail kind="sign-in">Claude Code is not signed in. Run `claude` and use /login.</fail>
+      </when>
+      <when>
+        <and><get name="auth"/><not><is-subscription><get name="auth"/></is-subscription></not></and>
+        <fail>Claude Code is signed in with <or><get name="auth" path="auth-method"/><get name="auth" path="api-provider"/><s>a non-subscription login</s></or>; plan usage is only available for claude.ai subscriptions.</fail>
+      </when>
 
-    <let name="usage"><claude-usage/></let>
-    <map>
-      <windows><parse-usage><str><get name="usage" path="stdout"/><s>&#10;</s><get name="usage" path="stderr"/></str></parse-usage></windows>
-      <account><get name="auth" path="email"/></account>
-      <plan><capitalize><get name="auth" path="subscription-type"/></capitalize></plan>
-    </map>
-  </fetch>
-</provider>
+      <let name="usage"><claude-usage/></let>
+      <map>
+        <windows><parse-usage><str><get name="usage" path="stdout"/><s>&#10;</s><get name="usage" path="stderr"/></str></parse-usage></windows>
+        <account><get name="auth" path="email"/></account>
+        <plan><capitalize><get name="auth" path="subscription-type"/></capitalize></plan>
+      </map>
+    </fn>
+  </let>
+</module>

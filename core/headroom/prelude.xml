@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Helpers shared by every provider script (PROFILE.md §7). -->
+<module lang="1" profile="headroom/1">
+
+  <!-- The value when it is a string, else null. Used to read optional JSON fields. -->
+  <let name="as-string">
+    <fn params="value"><if><is-string><get name="value"/></is-string><get name="value"/></if></fn>
+  </let>
+
+  <!-- The value when it is a finite number, else null. -->
+  <let name="as-number">
+    <fn params="value"><if><is-number><get name="value"/></is-number><get name="value"/></if></fn>
+  </let>
+
+  <!-- The value when it is a map, else null. -->
+  <let name="as-map">
+    <fn params="value"><if><is-map><get name="value"/></is-map><get name="value"/></if></fn>
+  </let>
+
+  <!-- The value when it is a list, else an empty list. -->
+  <let name="as-list">
+    <fn params="value"><if><is-list><get name="value"/></is-list><get name="value"/><list/></if></fn>
+  </let>
+
+  <!-- Whether text contains any of the markers, ignoring ASCII case. -->
+  <let name="has-marker">
+    <fn params="text markers">
+      <any>
+        <get name="markers"/>
+        <fn params="marker"><contains ignore-case="true"><get name="text"/><get name="marker"/></contains></fn>
+      </any>
+    </fn>
+  </let>
+
+  <!-- The outermost {...} of output that may have log lines around a JSON object, or null. -->
+  <let name="extract-json-object">
+    <fn params="text">
+      <let name="start"><index-of><get name="text"/><s>{</s></index-of></let>
+      <let name="end"><last-index-of><get name="text"/><s>}</s></last-index-of></let>
+      <when>
+        <and><ge><get name="start"/><num>0</num></ge><gt><get name="end"/><get name="start"/></gt></and>
+        <slice><get name="text"/><get name="start"/><add><get name="end"/><num>1</num></add></slice>
+      </when>
+    </fn>
+  </let>
+
+  <!-- The first line that is not empty after trimming, trimmed and cut to 200 scalars plus "…"; null when there is none. -->
+  <let name="first-line">
+    <fn params="text">
+      <when>
+        <get name="text"/>
+        <let name="line">
+          <find>
+            <for name="raw"><split><get name="text"/><s>&#10;</s></split><trim><get name="raw"/></trim></for>
+            <fn params="candidate"><ne><get name="candidate"/><s/></ne></fn>
+          </find>
+        </let>
+        <when>
+          <get name="line"/>
+          <if>
+            <gt><len><get name="line"/></len><num>200</num></gt>
+            <str><slice><get name="line"/><num>0</num><num>200</num></slice>…</str>
+            <get name="line"/>
+          </if>
+        </when>
+      </when>
+    </fn>
+  </let>
+
+  <!-- The first major.minor[.patch] in text as x.y.z (patch defaults to 0), or null. -->
+  <let name="version">
+    <fn params="text">
+      <let name="found">
+        <when>
+          <get name="text"/>
+          <match pattern="(?&lt;major&gt;[0-9]+)\.(?&lt;minor&gt;[0-9]+)(?:\.(?&lt;patch&gt;[0-9]+))?"><get name="text"/></match>
+        </when>
+      </let>
+      <when>
+        <get name="found"/>
+        <str>
+          <to-number><get name="found" path="major"/></to-number>.<to-number><get name="found" path="minor"/></to-number>.<or><to-number><get name="found" path="patch"/></to-number><num>0</num></or>
+        </str>
+      </when>
+    </fn>
+  </let>
+
+  <!-- -1, 0 or 1, comparing two version strings numerically. -->
+  <let name="version-compare">
+    <fn params="a b">
+      <let name="parts">
+        <fn params="text">
+          <let name="normal"><version><get name="text"/></version></let>
+          <when><is-null><get name="normal"/></is-null><fail>version-compare needs two versions</fail></when>
+          <for name="part"><split><get name="normal"/><s>.</s></split><to-number><get name="part"/></to-number></for>
+        </fn>
+      </let>
+      <let name="x"><parts><get name="a"/></parts></let>
+      <let name="y"><parts><get name="b"/></parts></let>
+      <fold>
+        <range><num>3</num></range>
+        <num>0</num>
+        <fn params="result i">
+          <cond>
+            <case><ne><get name="result"/><num>0</num></ne><get name="result"/></case>
+            <case><lt><at><get name="x"/><get name="i"/></at><at><get name="y"/><get name="i"/></at></lt><num>-1</num></case>
+            <case><gt><at><get name="x"/><get name="i"/></at><at><get name="y"/><get name="i"/></at></gt><num>1</num></case>
+            <else><num>0</num></else>
+          </cond>
+        </fn>
+      </fold>
+    </fn>
+  </let>
+
+  <!-- Whether version is known and at least minimum. -->
+  <let name="is-at-least">
+    <fn params="found minimum">
+      <and><get name="found"/><ge><version-compare><get name="found"/><get name="minimum"/></version-compare><num>0</num></ge></and>
+    </fn>
+  </let>
+
+</module>

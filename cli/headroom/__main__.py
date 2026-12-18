@@ -13,16 +13,16 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
 from . import __version__
+from .profile import Provider, Snapshot, UsageError, Window
 from .providers import PROVIDER_IDS, fetch, is_installed, is_packaged, load_providers
-from .script.engine import ProviderDocument, Snapshot, UsageError, Window
-from .script.host import Host
+from .script.context import Context
 from .script.timefmt import format_time
 from .script.values import ScriptError
 
 
 @dataclass
 class Outcome:
-    document: ProviderDocument
+    document: Provider
     result: Union[Snapshot, UsageError]
 
 
@@ -160,26 +160,26 @@ def _debug_log(provider: str) -> Callable[[str], None]:
     return log
 
 
-def run_fetches(documents: Sequence[ProviderDocument], debug: bool) -> List[Outcome]:
-    hosts = [Host({}, log=_debug_log(document.id) if debug else None) for document in documents]
+def run_fetches(documents: Sequence[Provider], debug: bool) -> List[Outcome]:
+    contexts = [Context(log=_debug_log(document.id) if debug else None) for document in documents]
 
-    def one(document: ProviderDocument, host: Host) -> Union[Snapshot, UsageError]:
+    def one(document: Provider, context: Context) -> Union[Snapshot, UsageError]:
         try:
-            return fetch(document, host)
+            return fetch(document, context)
         except UsageError as error:
             return error
 
     with ThreadPoolExecutor(max_workers=max(len(documents), 1)) as pool:
         futures: List[Future[Union[Snapshot, UsageError]]] = [
-            pool.submit(one, document, host) for document, host in zip(documents, hosts)
+            pool.submit(one, document, context) for document, context in zip(documents, contexts)
         ]
         try:
             while not all(future.done() for future in futures):
                 time.sleep(0.05)
         except KeyboardInterrupt:
             # Stop every fetch; their probes kill the processes they started.
-            for host in hosts:
-                host.cancel_event.set()
+            for context in contexts:
+                context.cancel()
             raise
         return [Outcome(document, future.result()) for document, future in zip(documents, futures)]
 

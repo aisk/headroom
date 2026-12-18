@@ -1,7 +1,7 @@
 """Loading the provider scripts and running fetches.
 
 The zipapp carries the prelude and the provider scripts inside the archive and reads them only from there
-(SPEC §1.1). Run from a source checkout, they come from the repository's core/ folder, or from
+(PROFILE.md §1). Run from a source checkout, they come from the repository's core/headroom folder, or from
 HEADROOM_CORE_DIR when that is set.
 """
 
@@ -16,9 +16,8 @@ from typing import Callable, List, Optional
 import headroom
 
 from .probes.session import ProbeSession, locate
-from .script.engine import Library, ProviderDocument, Snapshot, UsageError
-from .script.host import Host
-from .script.values import ScriptError
+from .profile import Provider, Snapshot, UsageError, create_engine, fetch_snapshot, load_provider
+from .script.context import Context
 
 PROVIDER_IDS = ("antigravity", "claude", "codex", "grok")
 
@@ -41,32 +40,29 @@ def _reader() -> Callable[[str], bytes]:
         return read_packaged
 
     override = os.environ.get("HEADROOM_CORE_DIR", "").strip()
-    folder = Path(override) if override else Path(__file__).resolve().parents[2] / "core"
+    folder = Path(override) if override else Path(__file__).resolve().parents[2] / "core" / "headroom"
     return lambda path: (folder / path).read_bytes()
 
 
-def load_providers(ids: Optional[List[str]] = None) -> List[ProviderDocument]:
-    """Loads the library and the given providers (all by default). Errors are ScriptError or OSError."""
+def load_providers(ids: Optional[List[str]] = None) -> List[Provider]:
+    """Loads the profile and the given providers (all by default). Errors are ScriptError or OSError."""
     read = _reader()
-    library = Library.load(read("prelude.xml"))
-    documents = []
-    for provider_id in ids or PROVIDER_IDS:
-        file = f"{provider_id}.xml"
-        documents.append(library.load_provider(read(f"providers/{file}"), file))
-    return documents
+    engine = create_engine(read)
+    return [load_provider(engine, read(f"providers/{id}.xml"), f"{id}.xml") for id in ids or PROVIDER_IDS]
 
 
-def is_installed(document: ProviderDocument) -> bool:
-    return locate(document.binary, document.override_env) is not None
+def is_installed(provider: Provider) -> bool:
+    return locate(provider.binary, provider.override_env) is not None
 
 
-def fetch(document: ProviderDocument, host: Host) -> Snapshot:
-    """Runs one provider's fetch with a fresh probe session."""
-    session = ProbeSession(host)
-    host.probes = session.probes()
+def fetch(provider: Provider, context: Context) -> Snapshot:
+    """Runs one provider's fetch with a fresh probe session supplying the probes."""
+    session = ProbeSession(context)
+    context.functions.update(session.functions())
     try:
-        return document.fetch_snapshot(host)
-    except ScriptError as error:  # not expected: fetch_snapshot converts script errors
-        raise UsageError(error.message) from None
+        return fetch_snapshot(provider, context)
     finally:
         session.close()
+
+
+__all__ = ["PROVIDER_IDS", "Provider", "Snapshot", "UsageError", "fetch", "is_installed", "is_packaged", "load_providers"]

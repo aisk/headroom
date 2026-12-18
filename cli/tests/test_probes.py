@@ -12,8 +12,8 @@ from pathlib import Path
 from headroom.probes import process
 from headroom.probes.session import ProbeSession, claude_project_name
 from headroom.providers import fetch, load_providers
-from headroom.script.engine import Snapshot, UsageError
-from headroom.script.host import Host
+from headroom.profile import Snapshot, UsageError
+from headroom.script.context import Context
 from headroom.script.values import ScriptError
 
 FAKE_RPC_SERVER = r"""
@@ -46,7 +46,7 @@ class ProbeTests(unittest.TestCase):
         path.chmod(0o755)
 
     def fetch(self, provider: str) -> Snapshot:
-        return fetch(load_providers([provider])[0], Host({}))
+        return fetch(load_providers([provider])[0], Context())
 
     def codex_server(self, account: str, limits: str) -> None:
         self.install(
@@ -92,10 +92,10 @@ class ProbeTests(unittest.TestCase):
 
     def test_version_gate_refuses_old_cli_even_if_the_script_skips_the_check(self) -> None:
         self.install("grok", 'echo "$@" >> "$0.calls"\necho "grok 1.0.0"\n')
-        session = ProbeSession(Host({}))
+        session = ProbeSession(Context())
         try:
             with self.assertRaises(ScriptError) as context:
-                session.probes()["grok-usage"]()
+                session.functions()["grok-usage"](None)  # type: ignore[arg-type]
             self.assertEqual(context.exception.kind, "script")
         finally:
             session.close()
@@ -140,13 +140,13 @@ class ProbeTests(unittest.TestCase):
         self.install("slow", "sleep 30 & sleep 30\n")
         start = time.monotonic()
         with self.assertRaises(ScriptError) as context:
-            process.run(str(self.directory / "slow"), [], Host({}), cwd=None, environment=dict(os.environ), timeout=1)
+            process.run(str(self.directory / "slow"), [], Context(), cwd=None, environment=dict(os.environ), timeout=1)
         self.assertEqual((context.exception.kind, context.exception.message), ("timeout", "slow timed out after 1s."))
         self.assertLess(time.monotonic() - start, 10)
 
     def test_process_output(self) -> None:
         self.install("both", "echo out; echo err >&2; exit 3\n")
-        result = process.run(str(self.directory / "both"), [], Host({}), cwd=None, environment=dict(os.environ), timeout=10)
+        result = process.run(str(self.directory / "both"), [], Context(), cwd=None, environment=dict(os.environ), timeout=10)
         self.assertEqual(result, {"code": 3.0, "stdout": "out\n", "stderr": "err\n"})
 
     def test_claude_project_name(self) -> None:
@@ -157,7 +157,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_missing_cli(self) -> None:
         os.environ["PATH"] = str(self.directory)
-        session = ProbeSession(Host({}))
+        session = ProbeSession(Context())
         session._search_path = str(self.directory)
         from headroom.probes import session as module
 
@@ -165,7 +165,7 @@ class ProbeTests(unittest.TestCase):
         module.search_directories = lambda: [str(self.directory)]
         try:
             with self.assertRaises(ScriptError) as context:
-                session.probes()["codex-usage"]()
+                session.functions()["codex-usage"](None)  # type: ignore[arg-type]
         finally:
             module.search_directories = saved
         self.assertEqual((context.exception.kind, context.exception.message), ("not-found", "Codex CLI not found."))

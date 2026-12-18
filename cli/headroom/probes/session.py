@@ -8,12 +8,28 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+import re
 from typing import Callable, Dict, List, Optional, Tuple
 
-from ..script import timefmt
-from ..script.host import Host
-from ..script.values import Probe, ScriptError, ScriptMap, Value
+from ..script.context import Context
+from ..script.interpreter import Call, Implementation
+from ..script.values import ScriptError, ScriptMap, Value
 from . import process
+
+Version = Tuple[int, int, int]
+_VERSION = re.compile(r"([0-9]+)\.([0-9]+)(?:\.([0-9]+))?")
+
+
+def parse_version(text: Optional[str]) -> Optional[Version]:
+    """The first `major.minor[.patch]` in `text`; the patch defaults to 0."""
+    match = _VERSION.search(text) if text is not None else None
+    if match is None:
+        return None
+    return int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
+
+
+def version_text(version: Version) -> str:
+    return ".".join(str(part) for part in version)
 
 
 @dataclass(frozen=True)
@@ -21,7 +37,7 @@ class Cli:
     binary: str
     name: str
     override_variable: Optional[str] = None
-    minimum: Optional[timefmt.Version] = None
+    minimum: Optional[Version] = None
     version_timeout: float = 15
 
 
@@ -100,16 +116,17 @@ class _Context:
 
 
 class ProbeSession:
-    def __init__(self, host: Host) -> None:
-        self.host = host
+    def __init__(self, context: Context) -> None:
+        self.context = context
         self._located: Dict[str, str] = {}
         self._versions: Dict[str, Optional[str]] = {}
         self._agy_directory: Optional[str] = None
         self._claude_ran = False
         self._search_path = search_path()
 
-    def probes(self) -> Dict[str, Probe]:
-        return {
+    def functions(self) -> Dict[str, Implementation]:
+        """The probes, as implementations of the profile's effectful host functions."""
+        probes: Dict[str, Callable[[], Value]] = {
             "grok-version": lambda: self._version(GROK),
             "grok-usage": self._grok_usage,
             "agy-version": lambda: self._version(AGY),
@@ -119,6 +136,7 @@ class ProbeSession:
             "claude-usage": self._claude_usage,
             "codex-usage": self._codex_usage,
         }
+        return {name: _ignoring_arguments(probe) for name, probe in probes.items()}
 
     def close(self) -> None:
         """Removes what the fetch left behind: the agy temp directory and Claude's probe transcripts."""
@@ -150,14 +168,14 @@ class ProbeSession:
     def _run(self, cli: Cli, arguments: List[str], context: _Context, timeout: float) -> Value:
         executable = self._locate(cli)
         environment = process.child_environment(context.environment, self._search_path)
-        return process.run(executable, arguments, self.host, cwd=context.cwd, environment=environment, timeout=timeout)
+        return process.run(executable, arguments, self.context, cwd=context.cwd, environment=environment, timeout=timeout)
 
     def _version(self, cli: Cli) -> Value:
         if cli.binary not in self._versions:
             result = self._run(cli, ["--version"], self._context(cli), cli.version_timeout)
             stdout = result.get("stdout") if isinstance(result, dict) else None
-            found = timefmt.parse_version(stdout if isinstance(stdout, str) else None)
-            self._versions[cli.binary] = timefmt.version_text(found) if found is not None else None
+            found = parse_version(stdout if isinstance(stdout, str) else None)
+            self._versions[cli.binary] = version_text(found) if found is not None else None
         return self._versions[cli.binary]
 
     def _require_version(self, cli: Cli, probe: str) -> None:
@@ -165,11 +183,11 @@ class ProbeSession:
         if cli.minimum is None:
             return
         text = self._version(cli)
-        found = timefmt.parse_version(text if isinstance(text, str) else None)
+        found = parse_version(text if isinstance(text, str) else None)
         if found is None or found < cli.minimum:
-            shown = timefmt.version_text(found) if found is not None else "an unknown version"
+            shown = version_text(found) if found is not None else "an unknown version"
             raise ScriptError.script(
-                f"{probe} needs {cli.name} {timefmt.version_text(cli.minimum)} or later (found {shown}); "
+                f"{probe} needs {cli.name} {version_text(cli.minimum)} or later (found {shown}); "
                 "check the version first"
             )
 
@@ -241,7 +259,7 @@ class ProbeSession:
         environment = process.child_environment({}, self._search_path)
         # Read-only sandbox and no approvals: the server is only used for account queries.
         rpc = process.RpcClient(
-            executable, ["-s", "read-only", "-a", "never", "app-server"], "codex app-server", self.host, environment
+            executable, ["-s", "read-only", "-a", "never", "app-server"], "codex app-server", self.context, environment
         )
         try:
             rpc.request("initialize", {"clientInfo": {"name": "headroom", "version": "0.1.0"}}, 30)
@@ -257,6 +275,13 @@ class ProbeSession:
             "rate-limits-error": limits_error,
         }
         return result
+
+
+def _ignoring_arguments(probe: Callable[[], Value]) -> Implementation:
+    def run(call: Call) -> Value:
+        return probe()
+
+    return run
 
 
 def _capture(body: Callable[[], Value]) -> Tuple[Value, Value]:

@@ -1,1 +1,1 @@
-"""The provider script interpreter (see core/SPEC.md)."""
+"""The Headroom Script interpreter (see core/lang/SPEC.md)."""

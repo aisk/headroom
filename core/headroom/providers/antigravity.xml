@@ -4,7 +4,11 @@
   The report is a local command, so no model prompt is sent. The probe disables self-updates and browser
   sign-in. Raw CLI output is never shown: it can contain account URLs, proxy details or local paths.
 -->
-<provider id="antigravity" name="Antigravity" binary="agy" override-env="ANTIGRAVITY_CLI_PATH" pause-when-signed-out="true">
+<module lang="1" profile="headroom/1">
+
+  <let name="provider">
+    <map><id>antigravity</id><name>Antigravity</name><binary>agy</binary><override-env>ANTIGRAVITY_CLI_PATH</override-env><pause-when-signed-out><true/></pause-when-signed-out></map>
+  </let>
 
   <!-- Non-interactive usage reports were introduced in agy 1.1.11; older builds would treat /usage as a prompt. -->
   <let name="min-version"><s>1.1.11</s></let>
@@ -175,32 +179,34 @@
     </fn>
   </let>
 
-  <fetch>
-    <let name="cli-version">
-      <try>
-        <agy-version/>
-        <catch kinds="not-found"><fail>agy CLI not found. Install Antigravity CLI and run `agy` once to sign in.</fail></catch>
-      </try>
-    </let>
-    <when><is-null><get name="cli-version"/></is-null><fail>Could not determine the agy version; skipping the usage report.</fail></when>
-    <when>
-      <lt><version-compare><get name="cli-version"/><get name="min-version"/></version-compare><num>0</num></lt>
-      <fail>agy <get name="cli-version"/> is too old for usage reports; update to <get name="min-version"/> or later.</fail>
-    </when>
-
-    <let name="run"><agy-usage/></let>
-    <let name="json"><extract-json-object><get name="run" path="stdout"/></extract-json-object></let>
-    <when>
-      <is-null><get name="json"/></is-null>
-      <let name="failure">
-        <classify-failure>
-          <get name="run" path="code"/>
-          <str><get name="run" path="stdout"/><s>&#10;</s><get name="run" path="stderr"/></str>
-        </classify-failure>
+  <let name="fetch">
+    <fn params="">
+      <let name="cli-version">
+        <try>
+          <agy-version/>
+          <catch kinds="not-found"><fail>agy CLI not found. Install Antigravity CLI and run `agy` once to sign in.</fail></catch>
+        </try>
       </let>
-      <when><get name="failure"/><raise><get name="failure"/></raise></when>
-      <fail>agy exited <get name="run" path="code"/> without a usage report.</fail>
-    </when>
-    <parse-report><get name="json"/><get name="run" path="code"/><get name="run" path="stderr"/></parse-report>
-  </fetch>
-</provider>
+      <when><is-null><get name="cli-version"/></is-null><fail>Could not determine the agy version; skipping the usage report.</fail></when>
+      <when>
+        <lt><version-compare><get name="cli-version"/><get name="min-version"/></version-compare><num>0</num></lt>
+        <fail>agy <get name="cli-version"/> is too old for usage reports; update to <get name="min-version"/> or later.</fail>
+      </when>
+
+      <let name="run"><agy-usage/></let>
+      <let name="json"><extract-json-object><get name="run" path="stdout"/></extract-json-object></let>
+      <when>
+        <is-null><get name="json"/></is-null>
+        <let name="failure">
+          <classify-failure>
+            <get name="run" path="code"/>
+            <str><get name="run" path="stdout"/><s>&#10;</s><get name="run" path="stderr"/></str>
+          </classify-failure>
+        </let>
+        <when><get name="failure"/><raise><get name="failure"/></raise></when>
+        <fail>agy exited <get name="run" path="code"/> without a usage report.</fail>
+      </when>
+      <parse-report><get name="json"/><get name="run" path="code"/><get name="run" path="stderr"/></parse-report>
+    </fn>
+  </let>
+</module>

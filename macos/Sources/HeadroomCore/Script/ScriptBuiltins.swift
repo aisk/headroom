@@ -1,22 +1,39 @@
 import Foundation
 
-/// The pure built-in functions (SPEC §5.1–5.4).
+/// The built-in functions (SPEC §5).
 enum ScriptBuiltins {
     static func define(
         _ table: inout [String: ScriptBuiltin], _ name: String, _ minArgs: Int, _ maxArgs: Int?,
-        attributes: Set<String> = [], host: Bool = false, _ run: @escaping (ScriptCall) async throws -> Value
+        attributes: Set<String> = [], _ run: @escaping ScriptImplementation
     ) {
-        table[name] = ScriptBuiltin(name: name, minArgs: minArgs, maxArgs: maxArgs, attributes: attributes, isHost: host, run: run)
+        table[name] = ScriptBuiltin(name: name, minArgs: minArgs, maxArgs: maxArgs, attributes: attributes, effectful: false, run: run)
     }
 
-    static func all() -> [String: ScriptBuiltin] {
+    static func standardLibrary() -> [String: ScriptBuiltin] {
         var table = [String: ScriptBuiltin]()
         values(&table)
         collections(&table)
         strings(&table)
         regex(&table)
-        ScriptHostBuiltins.define(&table)
+        time(&table)
         return table
+    }
+
+    // MARK: - Time and logging
+
+    private static func time(_ t: inout [String: ScriptBuiltin]) {
+        define(&t, "now", 0, 0) { call in
+            .string(ScriptTime.format(call.interpreter.context?.now() ?? Date()))
+        }
+        define(&t, "parse-time", 1, 1) { call in
+            ScriptTime.parseTime(call.args[0]).map { .string(ScriptTime.format($0)) } ?? .null
+        }
+        define(&t, "log", 0, nil) { call in
+            if let log = call.interpreter.context?.log {
+                log(try call.args.map { try $0.textForm() }.joined())
+            }
+            return .null
+        }
     }
 
     // MARK: - Values and numbers
@@ -46,7 +63,19 @@ enum ScriptBuiltins {
             guard divisor != 0 else { throw ScriptError.script("division by zero") }
             return try .checkedNumber(fmod(try call.number(0), divisor))
         }
+        define(&t, "min", 1, nil) { call in
+            var result = try call.number(0)
+            for index in call.args.indices.dropFirst() { result = Swift.min(result, try call.number(index)) }
+            return try .checkedNumber(result)
+        }
+        define(&t, "max", 1, nil) { call in
+            var result = try call.number(0)
+            for index in call.args.indices.dropFirst() { result = Swift.max(result, try call.number(index)) }
+            return try .checkedNumber(result)
+        }
+        define(&t, "abs", 1, 1) { try .checkedNumber(Swift.abs(try $0.number(0))) }
         define(&t, "floor", 1, 1) { try .checkedNumber(Foundation.floor(try $0.number(0))) }
+        define(&t, "ceil", 1, 1) { try .checkedNumber(Foundation.ceil(try $0.number(0))) }
         define(&t, "round", 1, 1) { try .checkedNumber(try $0.number(0).rounded(.toNearestOrAwayFromZero)) }
         define(&t, "clamp", 3, 3) { call in
             .number(min(max(try call.number(0), try call.number(1)), try call.number(2)))
@@ -109,7 +138,23 @@ enum ScriptBuiltins {
             map[try call.string(1)] = call.args[2]
             return .map(map)
         }
+        define(&t, "has-key", 2, 2) { call in .bool(try call.map(0)[try call.string(1)] != nil) }
+        define(&t, "remove", 2, 2) { call in
+            var map = try call.map(0)
+            map[try call.string(1)] = nil
+            return .map(map)
+        }
         define(&t, "keys", 1, 1) { .list(try $0.map(0).keys.map(Value.string)) }
+        define(&t, "values", 1, 1) { .list(try $0.map(0).entries.map(\.1)) }
+        define(&t, "merge", 0, nil) { call in
+            var result = ScriptMap()
+            for index in call.args.indices {
+                for (key, value) in try call.map(index).entries {
+                    result[key] = value
+                }
+            }
+            return .map(result)
+        }
         define(&t, "append", 2, 2) { .list(try $0.list(0) + [$0.args[1]]) }
         define(&t, "concat", 0, nil) { call in
             var result = [Value]()
@@ -128,6 +173,9 @@ enum ScriptBuiltins {
         }
         define(&t, "range", 1, 1) { call in
             let count = try call.integer(0)
+            guard count <= ScriptLimits.maxItems else {
+                throw ScriptError.script("a list has more than \(ScriptLimits.maxItems) items")
+            }
             return .list(count > 0 ? (0..<count).map { .number(Double($0)) } : [])
         }
         define(&t, "first", 1, 1) { try $0.list(0).first ?? .null }
@@ -166,6 +214,19 @@ enum ScriptBuiltins {
             default: throw call.typeError(0, "list or string")
             }
         }
+        define(&t, "sort", 1, 1) { call in
+            let items = try call.list(0)
+            return .list(try sorted(items, keys: items, call))
+        }
+        define(&t, "sort-by", 2, 2) { call in
+            let items = try call.list(0)
+            let f = try call.function(1)
+            var keys = [Value]()
+            for item in items {
+                keys.append(try await call.call(f, [item]))
+            }
+            return .list(try sorted(items, keys: keys, call))
+        }
         define(&t, "any", 2, 2) { call in
             let f = try call.function(1)
             for item in try call.list(0) where try await call.call(f, [item]).isTruthy {
@@ -202,6 +263,52 @@ enum ScriptBuiltins {
             }
             return accumulator
         }
+    }
+
+    /// A stable sort by keys that are all numbers or all strings (SPEC §5.2).
+    private static func sorted(_ items: [Value], keys: [Value], _ call: ScriptCall) throws -> [Value] {
+        let less: (Int, Int) -> Bool
+        if keys.allSatisfy({ if case .number = $0 { true } else { false } }) {
+            let numbers = keys.map { $0.numberValue! }
+            less = { numbers[$0] < numbers[$1] }
+        } else if keys.allSatisfy({ if case .string = $0 { true } else { false } }) {
+            let strings = keys.map { $0.stringValue!.unicodeScalars.map(\.value) }
+            less = { strings[$0].lexicographicallyPrecedes(strings[$1]) }
+        } else {
+            throw ScriptError.script("<\(call.element.name)> sorts numbers or strings, not a mix")
+        }
+        // Ties keep their original order.
+        let order = items.indices.sorted { less($0, $1) || (!less($1, $0) && $0 < $1) }
+        return order.map { items[$0] }
+    }
+
+    /// `x` with exactly `digits` decimals, rounded half away from zero on the double's exact value.
+    static func toFixed(_ value: Double, digits: Int) -> String {
+        // Darwin's printf writes the exact decimal expansion; a double has at most 1074 fractional digits.
+        let exact = String(format: "%.1100f", Swift.abs(value))
+        let parts = exact.split(separator: ".", maxSplits: 1)
+        let integerPart = Array(parts[0].utf8), fraction = Array(parts[1].utf8)
+        var kept = integerPart + fraction.prefix(digits)
+        if fraction[digits] >= UInt8(ascii: "5") {
+            var index = kept.count - 1
+            while index >= 0 {
+                if kept[index] == UInt8(ascii: "9") {
+                    kept[index] = UInt8(ascii: "0")
+                    index -= 1
+                } else {
+                    kept[index] += 1
+                    break
+                }
+            }
+            if index < 0 { kept.insert(UInt8(ascii: "1"), at: 0) }
+        }
+        let integerCount = kept.count - digits
+        var text = String(decoding: kept[..<integerCount], as: UTF8.self)
+        if digits > 0 {
+            text += "." + String(decoding: kept[integerCount...], as: UTF8.self)
+        }
+        let isZero = kept.allSatisfy { $0 == UInt8(ascii: "0") }
+        return value < 0 && !isZero ? "-" + text : text
     }
 
     // MARK: - Strings
@@ -256,10 +363,6 @@ enum ScriptBuiltins {
         define(&t, "join", 2, 2) { call in
             .string(try call.list(0).map { try $0.textForm() }.joined(separator: try call.string(1)))
         }
-        define(&t, "first-line", 1, 1) { call in
-            guard let text = try call.optionalString(0) else { return .null }
-            return firstLine(text).map(Value.string) ?? .null
-        }
         define(&t, "strip-ansi", 1, 1) { call in
             let text = try call.string(0)
             return .string(ansiEscape.stringByReplacingMatches(
@@ -268,6 +371,15 @@ enum ScriptBuiltins {
         define(&t, "to-number", 1, 1) { call in
             guard case .string(let text) = call.args[0] else { return .null }
             return ScriptNumber.parse(text).map(Value.number) ?? .null
+        }
+        define(&t, "to-fixed", 2, 2) { call in
+            let value = try call.number(0)
+            let digits = try call.integer(1)
+            guard (0...20).contains(digits) else { throw ScriptError.script("<to-fixed> takes 0 to 20 digits") }
+            guard Swift.abs(value) < 1e21 else {
+                throw ScriptError.script("<to-fixed> needs a number below 1e21 in magnitude")
+            }
+            return .string(toFixed(value, digits: digits))
         }
         define(&t, "to-json", 1, 1) { .string(try ScriptJSON.encode($0.args[0])) }
         define(&t, "json-parse", 1, 1) { try ScriptJSON.parse(try $0.string(0)) }
@@ -293,17 +405,6 @@ enum ScriptBuiltins {
         }
         lines.append(String(current))
         return lines
-    }
-
-    static func firstLine(_ text: String) -> String? {
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = ScriptText.trim(String(line))
-            if !trimmed.isEmpty {
-                let scalars = ScriptText.scalars(trimmed)
-                return scalars.count <= 200 ? trimmed : ScriptText.string(scalars.prefix(200)) + "…"
-            }
-        }
-        return nil
     }
 
     // MARK: - Regular expressions

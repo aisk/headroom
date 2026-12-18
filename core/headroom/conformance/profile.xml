@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tests of the prelude and the pure host functions (PROFILE.md §5.1, §6, §7). -->
+<tests>
+  <test name="prelude names are reserved">
+    <run><fn params="as-string"><null/></fn></run>
+    <error kind="script" contains="reserved"/>
+  </test>
+  <test name="first-line">
+    <run>
+      <list>
+        <first-line><s>&#10;  &#10;  second line  &#10;third</s></first-line>
+        <first-line><s>   </s></first-line>
+        <first-line><null/></first-line>
+      </list>
+    </run>
+    <expect><list><s>second line</s><null/><null/></list></expect>
+  </test>
+  <test name="version">
+    <run>
+      <list>
+        <version><s>claude 2.1 (Claude Code)</s></version>
+        <version><s>none</s></version>
+        <version-compare><s>1.1.11</s><s>1.1.9</s></version-compare>
+        <version-compare><s>2.0.0</s><s>2.0</s></version-compare>
+      </list>
+    </run>
+    <expect><list><s>2.1.0</s><null/><num>1</num><num>0</num></list></expect>
+  </test>
+  <test name="version details">
+    <run>
+      <list>
+        <version><s>v007.02.3-beta</s></version>
+        <version><null/></version>
+        <version-compare><s>1.10.0</s><s>1.9.9</s></version-compare>
+        <version-compare><s>1.2</s><s>1.2.1</s></version-compare>
+        <is-at-least><s>2.0.0</s><s>2.0.0</s></is-at-least>
+        <is-at-least><null/><s>2.0.0</s></is-at-least>
+      </list>
+    </run>
+    <expect><list><s>7.2.3</s><null/><num>1</num><num>-1</num><true/><null/></list></expect>
+  </test>
+  <test name="version-compare needs versions">
+    <run><version-compare><s>abc</s><s>1.0</s></version-compare></run>
+    <error kind="general" message="version-compare needs two versions"/>
+  </test>
+  <test name="first-line cuts long lines">
+    <run><len><first-line><join><for name="i"><range><num>300</num></range><s>x</s></for><s/></join></first-line></len></run>
+    <expect><num>201</num></expect>
+  </test>
+  <test name="parse-reset with a zone" now="2026-11-01T00:00:00Z" zone="UTC">
+    <run>
+      <list>
+        <parse-reset><s>resets Nov 5, 7pm (Asia/Tokyo)</s></parse-reset>
+        <parse-reset><s>Resets 11:30pm (Europe/Paris)</s></parse-reset>
+        <parse-reset><s>resets Nov 5 at 7:30pm</s></parse-reset>
+        <parse-reset><s>resets 3am</s></parse-reset>
+        <parse-reset><s>resets soon</s></parse-reset>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <s>2026-11-05T10:00:00Z</s><s>2026-11-01T22:30:00Z</s><s>2026-11-05T19:30:00Z</s><s>2026-11-01T03:00:00Z</s><null/>
+      </list>
+    </expect>
+  </test>
+  <test name="parse-reset uses the local zone and rolls the year" now="2026-12-31T00:00:00Z" zone="Asia/Tokyo">
+    <run><list><parse-reset><s>resets Jan 2, 9am</s></parse-reset><parse-reset><s>resets 8am</s></parse-reset></list></run>
+    <expect><list><s>2027-01-02T00:00:00Z</s><s>2026-12-31T23:00:00Z</s></list></expect>
+  </test>
+  <test name="probes are unavailable without an implementation">
+    <run><grok-usage/></run>
+    <error kind="script" contains="not available"/>
+  </test>
+</tests>

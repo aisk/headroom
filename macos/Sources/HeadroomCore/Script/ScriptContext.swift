@@ -1,67 +1,26 @@
 import Foundation
 
-/// Per-fetch host state: the clock, the local time zone and the probes (SPEC §5.5, §8).
-final class ScriptHost {
-    typealias Probe = () async throws -> Value
-
+/// The context of one call from the host (SPEC §6.3): clock, local time zone, log and the implementations of
+/// effectful host functions. Cancellation is the calling task's.
+final class ScriptContext {
     let now: () -> Date
     let timeZone: TimeZone
-    let probes: [String: Probe]
+    let log: ((String) -> Void)?
+    let functions: [String: ScriptImplementation]
 
-    init(now: @escaping () -> Date = Date.init, timeZone: TimeZone = .current, probes: [String: Probe]) {
+    init(
+        functions: [String: ScriptImplementation] = [:], now: @escaping () -> Date = Date.init,
+        timeZone: TimeZone = .current, log: ((String) -> Void)? = nil
+    ) {
+        self.functions = functions
         self.now = now
         self.timeZone = timeZone
-        self.probes = probes
+        self.log = log
     }
 }
 
-/// Time, version, logging and probe built-ins.
-enum ScriptHostBuiltins {
-    static let probeNames = [
-        "grok-version", "grok-usage", "agy-version", "agy-usage",
-        "claude-version", "claude-auth-status", "claude-usage", "codex-usage",
-    ]
-
-    static func define(_ t: inout [String: ScriptBuiltin]) {
-        ScriptBuiltins.define(&t, "version", 1, 1) { call in
-            guard let text = try call.optionalString(0) else { return .null }
-            return CliProcess.parseVersion(text).map { .string($0.description) } ?? .null
-        }
-        ScriptBuiltins.define(&t, "version-compare", 2, 2) { call in
-            guard let a = CliProcess.parseVersion(try call.string(0)), let b = CliProcess.parseVersion(try call.string(1)) else {
-                throw ScriptError.script("<version-compare> needs two versions")
-            }
-            return .number(a < b ? -1 : (a == b ? 0 : 1))
-        }
-        ScriptBuiltins.define(&t, "now", 0, 0) { call in
-            .string(format(call.interpreter.host?.now() ?? Date()))
-        }
-        ScriptBuiltins.define(&t, "parse-time", 1, 1) { call in
-            parseTime(call.args[0]).map { .string(format($0)) } ?? .null
-        }
-        ScriptBuiltins.define(&t, "parse-reset", 1, 1) { call in
-            let host = call.interpreter.host
-            let date = ClaudeResetParser.tryParse(
-                try call.string(0), now: host?.now() ?? Date(), localTimeZone: host?.timeZone ?? .current)
-            return date.map { .string(format($0)) } ?? .null
-        }
-        ScriptBuiltins.define(&t, "log", 0, nil) { call in
-            #if DEBUG
-            let text = try call.args.map { try $0.textForm() }.joined()
-            FileHandle.standardError.write(Data("[script] \(text)\n".utf8))
-            #endif
-            return .null
-        }
-        for name in probeNames {
-            ScriptBuiltins.define(&t, name, 0, 0, host: true) { call in
-                guard let probe = call.interpreter.host?.probes[name] else {
-                    throw ScriptError.script("probe \(name) is not available")
-                }
-                return try await probe()
-            }
-        }
-    }
-
+/// Timestamps in the `YYYY-MM-DDTHH:MM:SSZ` form of SPEC §5.5.
+enum ScriptTime {
     private static let utc = TimeZone(identifier: "UTC")!
 
     /// `YYYY-MM-DDTHH:MM:SSZ`, truncated to whole seconds.
@@ -75,8 +34,7 @@ enum ScriptHostBuiltins {
 
     /// Reads `YYYY-MM-DDTHH:MM:SSZ` strings produced by `format`.
     static func parseFormatted(_ text: String) -> Date? {
-        guard case .some(let date) = parseTime(.string(text)) else { return nil }
-        return date
+        parseTime(.string(text))
     }
 
     private static let isoPattern = try! NSRegularExpression(

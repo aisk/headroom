@@ -72,10 +72,6 @@
     <run><let name="lines"><s>x</s></let></run>
     <error kind="script" contains="reserved"/>
   </test>
-  <test name="prelude names are reserved">
-    <run><fn params="as-string"><null/></fn></run>
-    <error kind="script" contains="reserved"/>
-  </test>
   <test name="unknown attributes are rejected">
     <run><contains ignorecase="true"><s>a</s><s>a</s></contains></run>
     <error kind="script" contains="unknown attribute"/>
@@ -327,16 +323,6 @@
       </list>
     </expect>
   </test>
-  <test name="first-line">
-    <run>
-      <list>
-        <first-line><s>&#10;  &#10;  second line  &#10;third</s></first-line>
-        <first-line><s>   </s></first-line>
-        <first-line><null/></first-line>
-      </list>
-    </run>
-    <expect><list><s>second line</s><null/><null/></list></expect>
-  </test>
   <test name="strip-ansi">
     <run><strip-ansi><json-parse><s>"\u001b[1mbold\u001b[0m \u001b]8;;http://x\u0007link\u001b]8;;\u0007"</s></json-parse></strip-ansi></run>
     <expect><s>bold link</s></expect>
@@ -407,18 +393,7 @@
     <expect><s>a$0b$0</s></expect>
   </test>
 
-  <!-- §5.5 Time and versions -->
-  <test name="version">
-    <run>
-      <list>
-        <version><s>claude 2.1 (Claude Code)</s></version>
-        <version><s>none</s></version>
-        <version-compare><s>1.1.11</s><s>1.1.9</s></version-compare>
-        <version-compare><s>2.0.0</s><s>2.0</s></version-compare>
-      </list>
-    </run>
-    <expect><list><s>2.1.0</s><null/><num>1</num><num>0</num></list></expect>
-  </test>
+  <!-- §5.5 Time and logging -->
   <test name="now" now="2026-11-01T12:34:56Z">
     <run><now/></run>
     <expect><s>2026-11-01T12:34:56Z</s></expect>
@@ -446,28 +421,133 @@
       </list>
     </expect>
   </test>
-  <test name="parse-reset with a zone" now="2026-11-01T00:00:00Z" zone="UTC">
+  <!-- §5 additions: numbers, maps, sorting, to-fixed -->
+  <test name="min, max, abs and ceil">
     <run>
       <list>
-        <parse-reset><s>resets Nov 5, 7pm (Asia/Tokyo)</s></parse-reset>
-        <parse-reset><s>Resets 11:30pm (Europe/Paris)</s></parse-reset>
-        <parse-reset><s>resets Nov 5 at 7:30pm</s></parse-reset>
-        <parse-reset><s>resets 3am</s></parse-reset>
-        <parse-reset><s>resets soon</s></parse-reset>
+        <min><num>3</num><num>-1</num><num>2</num></min>
+        <max><num>3</num></max>
+        <abs><num>-2.5</num></abs>
+        <ceil><num>1.2</num></ceil>
+        <ceil><num>-1.2</num></ceil>
+      </list>
+    </run>
+    <expect><list><num>-1</num><num>3</num><num>2.5</num><num>2</num><num>-1</num></list></expect>
+  </test>
+  <test name="min needs an argument">
+    <run><min/></run>
+    <error kind="script" contains="arguments"/>
+  </test>
+  <test name="map helpers">
+    <run>
+      <let name="m"><map><a><num>1</num></a><b><null/></b></map></let>
+      <list>
+        <has-key><get name="m"/><s>b</s></has-key>
+        <has-key><get name="m"/><s>c</s></has-key>
+        <keys><remove><get name="m"/><s>a</s></remove></keys>
+        <keys><remove><get name="m"/><s>z</s></remove></keys>
+        <values><map><x><num>1</num></x><y><s>2</s></y></map></values>
+        <to-json><merge><map><a><num>1</num></a><b><num>2</num></b></map><map><c><num>3</num></c><a><num>9</num></a></map></merge></to-json>
+        <to-json><merge/></to-json>
       </list>
     </run>
     <expect>
       <list>
-        <s>2026-11-05T10:00:00Z</s><s>2026-11-01T22:30:00Z</s><s>2026-11-05T19:30:00Z</s><s>2026-11-01T03:00:00Z</s><null/>
+        <true/><false/><list><s>b</s></list><list><s>a</s><s>b</s></list><list><num>1</num><s>2</s></list>
+        <s>{"a":9,"b":2,"c":3}</s><s>{}</s>
       </list>
     </expect>
   </test>
-  <test name="parse-reset uses the local zone and rolls the year" now="2026-12-31T00:00:00Z" zone="Asia/Tokyo">
-    <run><list><parse-reset><s>resets Jan 2, 9am</s></parse-reset><parse-reset><s>resets 8am</s></parse-reset></list></run>
-    <expect><list><s>2027-01-02T00:00:00Z</s><s>2026-12-31T23:00:00Z</s></list></expect>
+  <test name="sort numbers and strings">
+    <run>
+      <list>
+        <sort><list><num>3</num><num>-1</num><num>2.5</num></list></sort>
+        <sort><list><s>b</s><s>B</s><s>a</s><s>é</s></list></sort>
+        <sort><list/></sort>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <list><num>-1</num><num>2.5</num><num>3</num></list>
+        <list><s>B</s><s>a</s><s>b</s><s>é</s></list>
+        <list/>
+      </list>
+    </expect>
   </test>
-  <test name="probes are unavailable without a host probe">
-    <run><grok-usage/></run>
+  <test name="sort rejects mixed types">
+    <run><sort><list><num>1</num><s>1</s></list></sort></run>
+    <error kind="script"/>
+  </test>
+  <test name="sort-by is stable">
+    <run>
+      <for name="item">
+        <sort-by>
+          <list>
+            <map><n>b</n><k><num>2</num></k></map>
+            <map><n>a</n><k><num>1</num></k></map>
+            <map><n>c</n><k><num>2</num></k></map>
+            <map><n>d</n><k><num>1</num></k></map>
+          </list>
+          <fn params="x"><get name="x" path="k"/></fn>
+        </sort-by>
+        <get name="item" path="n"/>
+      </for>
+    </run>
+    <expect><list><s>a</s><s>d</s><s>b</s><s>c</s></list></expect>
+  </test>
+  <test name="to-fixed rounds the exact value half away from zero">
+    <run>
+      <list>
+        <to-fixed><num>0.125</num><num>2</num></to-fixed>
+        <to-fixed><num>1.005</num><num>2</num></to-fixed>
+        <to-fixed><num>2.5</num><num>0</num></to-fixed>
+        <to-fixed><num>-2.5</num><num>0</num></to-fixed>
+        <to-fixed><num>-0.001</num><num>2</num></to-fixed>
+        <to-fixed><num>42</num><num>3</num></to-fixed>
+        <to-fixed><num>1e20</num><num>1</num></to-fixed>
+        <to-fixed><num>0.1</num><num>20</num></to-fixed>
+      </list>
+    </run>
+    <expect>
+      <list>
+        <s>0.13</s><s>1.00</s><s>3</s><s>-3</s><s>0.00</s><s>42.000</s><s>100000000000000000000.0</s>
+        <s>0.10000000000000000555</s>
+      </list>
+    </expect>
+  </test>
+  <test name="to-fixed checks its digits">
+    <run><to-fixed><num>1</num><num>21</num></to-fixed></run>
+    <error kind="script"/>
+  </test>
+
+  <!-- §7 Limits -->
+  <test name="range is limited to a million items">
+    <run><range><num>1000001</num></range></run>
+    <error kind="script" contains="1000000"/>
+  </test>
+  <test name="strings are limited">
+    <run>
+      <fold>
+        <range><num>30</num></range>
+        <s>ab</s>
+        <fn params="acc i"><str><get name="acc"/><get name="acc"/></str></fn>
+      </fold>
+    </run>
+    <error kind="script" contains="8388608"/>
+  </test>
+  <test name="evaluation steps are limited">
+    <run>
+      <let name="spin">
+        <fn params="n"><for name="i"><range><get name="n"/></range><add><get name="i"/><num>1</num></add></for></fn>
+      </let>
+      <for name="turn"><range><num>20</num></range><len><spin><num>100000</num></spin></len></for>
+    </run>
+    <error kind="script" contains="more than 1000000 steps"/>
+  </test>
+
+  <!-- §6 Embedding: the runner registers the effectful host function "effect" without an implementation. -->
+  <test name="an effectful function without an implementation is not available">
+    <run><effect/></run>
     <error kind="script" contains="not available"/>
   </test>
 </tests>

@@ -10,7 +10,7 @@ import threading
 import time
 from typing import IO, Dict, List, Mapping, Optional
 
-from ..script.host import Host
+from ..script.context import Context
 from ..script import jsonvalue
 from ..script.values import Cancelled, ScriptError, ScriptMap, Value, first_line
 
@@ -64,7 +64,7 @@ def _start(executable: str, arguments: List[str], **options: object) -> "subproc
 def run(
     executable: str,
     arguments: List[str],
-    host: Host,
+    context: Context,
     *,
     cwd: Optional[str],
     environment: Dict[str, str],
@@ -88,7 +88,7 @@ def run(
     try:
         deadline = time.monotonic() + timeout
         while process.poll() is None:
-            if host.is_cancelled():
+            if context.is_cancelled():
                 raise Cancelled()
             if time.monotonic() >= deadline:
                 name = os.path.splitext(os.path.basename(executable))[0]
@@ -117,9 +117,11 @@ def run(
 class RpcClient:
     """A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (SPEC §8.5)."""
 
-    def __init__(self, executable: str, arguments: List[str], label: str, host: Host, environment: Dict[str, str]) -> None:
+    def __init__(
+        self, executable: str, arguments: List[str], label: str, context: Context, environment: Dict[str, str]
+    ) -> None:
         self.label = label
-        self.host = host
+        self.context = context
         self.next_id = 0
         self.lines: "queue.Queue[Optional[str]]" = queue.Queue()
         self.stderr: List[str] = []
@@ -176,7 +178,7 @@ class RpcClient:
 
         deadline = time.monotonic() + timeout
         while True:
-            if self.host.is_cancelled():
+            if self.context.is_cancelled():
                 raise Cancelled()
             left = deadline - time.monotonic()
             if left <= 0:

@@ -25,7 +25,12 @@ final class MacProbeSession: @unchecked Sendable {
     private var agyDirectory: URL?
     private var claudeRan = false
 
-    func probes() -> [String: ScriptHost.Probe] {
+    /// The probes, as implementations of the profile's effectful host functions.
+    func functions() -> [String: ScriptImplementation] {
+        probes().mapValues { probe in { _ in try await probe() } }
+    }
+
+    func probes() -> [String: () async throws -> Value] {
         [
             "grok-version": { try await self.version(Self.grok) },
             "grok-usage": { try await self.grokUsage() },

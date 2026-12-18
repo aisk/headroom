@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<provider-tests provider="grok">
+<module-tests module="grok" entry="fetch">
 
   <test name="parses a usage report">
-    <probe name="grok-version"><s>2.1.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.1.0</s></stub>
+    <stub name="grok-usage">
       <map>
         <code><num>0</num></code>
         <stdout><![CDATA[{"status":"ok","plan":"Premium","period":"weekly","usedPercent":27.583965330444205,"resetsAt":"2026-12-20T20:40:39Z",
@@ -11,7 +11,7 @@
 ]]></stdout>
         <stderr><s/></stderr>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows>
@@ -29,14 +29,14 @@
   </test>
 
   <test name="notes a partial failure">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map>
         <code><num>0</num></code>
         <stdout><s>{"status":"ok","period":"weekly","usedPercent":10,"partialFailure":"pay-as-you-go unavailable"}</s></stdout>
         <stderr><s/></stderr>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows><list><map><label>Weekly</label><used><num>10</num></used></map></list></windows>
@@ -46,14 +46,14 @@
   </test>
 
   <test name="a structured partial failure gets the generic note and a missing period is Usage">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map>
         <code><num>0</num></code>
         <stdout><s>{"status":"ok","usedPercent":150,"partialFailure":{"code":5}}</s></stdout>
         <stderr><s/></stderr>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows><list><map><label>Usage</label><used><num>150</num></used></map></list></windows>
@@ -63,83 +63,83 @@
   </test>
 
   <test name="team-managed usage has no windows">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map><code><num>0</num></code><stdout><s>Usage limits are managed by your team.&#10;</s></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <expect><map><note>Usage limits are managed by your team.</note></map></expect>
   </test>
 
   <test name="signed out requires sign-in">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map><code><num>1</num></code><stdout><s/></stdout><stderr><s>Error: Not signed in.</s></stderr></map>
-    </probe>
+    </stub>
     <error kind="sign-in" message="Not signed in to Grok. Run `grok login`."/>
   </test>
 
   <test name="a failed run reports the first line">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map>
         <code><num>1</num></code><stdout><s/></stdout>
         <stderr><s>The background service is too old for the shell route.&#10;Restart it.</s></stderr>
       </map>
-    </probe>
+    </stub>
     <error kind="general" message="Grok usage failed: The background service is too old for the shell route."/>
   </test>
 
   <test name="a failed run without output reports the exit code">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map><code><num>3</num></code><stdout><s/></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <error kind="general" message="Grok usage failed: exit code 3"/>
   </test>
 
   <test name="invalid JSON is unreadable">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage"><map><code><num>0</num></code><stdout><s>invalid JSON</s></stdout><stderr><s/></stderr></map></probe>
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage"><map><code><num>0</num></code><stdout><s>invalid JSON</s></stdout><stderr><s/></stderr></map></stub>
     <error kind="general" message="Grok returned an unreadable usage report."/>
   </test>
 
   <test name="a JSON array is unreadable">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage"><map><code><num>0</num></code><stdout><s>[]</s></stdout><stderr><s/></stderr></map></probe>
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage"><map><code><num>0</num></code><stdout><s>[]</s></stdout><stderr><s/></stderr></map></stub>
     <error kind="general" message="Grok returned an unreadable usage report."/>
   </test>
 
   <test name="a failed status is reported">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage"><map><code><num>0</num></code><stdout><s>{"status":"error"}</s></stdout><stderr><s/></stderr></map></probe>
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage"><map><code><num>0</num></code><stdout><s>{"status":"error"}</s></stdout><stderr><s/></stderr></map></stub>
     <error kind="general" message="Grok usage report failed (error)."/>
   </test>
 
   <test name="a missing status is unknown">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage"><map><code><num>0</num></code><stdout><s>{}</s></stdout><stderr><s/></stderr></map></probe>
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage"><map><code><num>0</num></code><stdout><s>{}</s></stdout><stderr><s/></stderr></map></stub>
     <error kind="general" message="Grok usage report failed (unknown status)."/>
   </test>
 
   <test name="a non-numeric percentage is rejected">
-    <probe name="grok-version"><s>2.0.0</s></probe>
-    <probe name="grok-usage">
+    <stub name="grok-version"><s>2.0.0</s></stub>
+    <stub name="grok-usage">
       <map><code><num>0</num></code><stdout><s>{"status":"ok","usedPercent":"n/a"}</s></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <error kind="general" message="Grok reported no usage percentage."/>
   </test>
 
   <test name="an unreadable version stops before the usage report">
-    <probe name="grok-version"><null/></probe>
+    <stub name="grok-version"><null/></stub>
     <error kind="general" message="Could not determine the Grok CLI version; skipping the usage report."/>
   </test>
 
   <test name="an old version stops before the usage report">
-    <probe name="grok-version"><s>1.9.3</s></probe>
+    <stub name="grok-version"><s>1.9.3</s></stub>
     <error kind="general" message="Grok CLI 1.9.3 is too old for usage reports; run `grok update` to get 2.0.0 or later."/>
   </test>
   <test name="a missing CLI gets install instructions">
-    <probe name="grok-version"><fail kind="not-found">not found.</fail></probe>
+    <stub name="grok-version"><fail kind="not-found">not found.</fail></stub>
     <error kind="general" message="Grok CLI not found. Install Grok Build and run `grok login`."/>
   </test>
-</provider-tests>
+</module-tests>

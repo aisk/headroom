@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Sequence, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Union
 
 if TYPE_CHECKING:
     from .document import Node
@@ -227,5 +227,3 @@ def without_nulls(value: Value) -> Value:
         return {key: without_nulls(item) for key, item in value.items() if item is not None}
     return value
 
-
-Probe = Callable[[], Value]

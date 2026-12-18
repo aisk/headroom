@@ -1,7 +1,7 @@
 import XCTest
 @testable import HeadroomCore
 
-/// Runs the shared conformance tests in `core/conformance` (see its README).
+/// Runs the shared conformance tests in `core/lang/conformance` and `core/headroom/conformance` (see their READMEs).
 final class ConformanceTests: XCTestCase {
     private static let core = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -12,10 +12,6 @@ final class ConformanceTests: XCTestCase {
         case error(ScriptError)
     }
 
-    private func library() async throws -> ScriptLibrary {
-        try await ScriptLibrary.load(prelude: Data(contentsOf: Self.core.appendingPathComponent("prelude.xml")))
-    }
-
     private func files(in folder: URL) throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "xml" }
@@ -23,49 +19,51 @@ final class ConformanceTests: XCTestCase {
     }
 
     func testLanguage() async throws {
-        let library = try await library()
-        let folder = Self.core.appendingPathComponent("conformance")
+        let engine = ScriptEngine()
+        engine.register("effect", 0, 0, effectful: true)
         var count = 0
-        for file in try files(in: folder) {
+        for file in try files(in: Self.core.appendingPathComponent("lang/conformance")) {
             let root = try ScriptDocumentParser.parse(Data(contentsOf: file), file: file.lastPathComponent)
             XCTAssertEqual(root.name, "tests", file.lastPathComponent)
-            for test in root.elementChildren {
-                count += 1
-                let host = try makeHost(test, probes: [:])
-                let run = try XCTUnwrap(test.elementChildren.first { $0.name == "run" }, test.location)
-                let outcome = await evaluate(run.children, library: library, host: host)
-                await check(test, outcome, library: library)
-            }
+            count += try await runTests(root, engine: engine)
         }
         XCTAssertGreaterThan(count, 0)
     }
 
-    func testProviders() async throws {
-        let library = try await library()
-        let folder = Self.core.appendingPathComponent("conformance/providers")
+    func testHeadroomProfile() async throws {
+        let headroom = Self.core.appendingPathComponent("headroom")
+        let engine = try await HeadroomProfile.makeEngine(prelude: Data(contentsOf: headroom.appendingPathComponent("prelude.xml")))
         var count = 0
-        for file in try files(in: folder) {
+        for file in try files(in: headroom.appendingPathComponent("conformance")) {
             let root = try ScriptDocumentParser.parse(Data(contentsOf: file), file: file.lastPathComponent)
-            XCTAssertEqual(root.name, "provider-tests", file.lastPathComponent)
-            let id = try XCTUnwrap(root.attributes["provider"])
-            let scriptFile = "\(id).xml"
-            let document = try await library.loadProvider(
-                Data(contentsOf: Self.core.appendingPathComponent("providers").appendingPathComponent(scriptFile)), file: scriptFile)
+            if root.name == "tests" {
+                count += try await runTests(root, engine: engine)
+                continue
+            }
+            XCTAssertEqual(root.name, "module-tests", file.lastPathComponent)
+            XCTAssertEqual(root.attributes["entry"], "fetch", file.lastPathComponent)
+            let scriptFile = "\(try XCTUnwrap(root.attributes["module"])).xml"
+            let module = try await engine.load(
+                Data(contentsOf: headroom.appendingPathComponent("providers").appendingPathComponent(scriptFile)), file: scriptFile)
+            let document = try ScriptProviderDocument(module: module)
 
             for test in root.elementChildren {
                 count += 1
-                var probes = [String: ScriptHost.Probe]()
-                for probe in test.elementChildren where probe.name == "probe" {
-                    let name = try XCTUnwrap(probe.attributes["name"], probe.location)
-                    probes[name] = {
-                        try await ScriptInterpreter(host: nil).evalBlock(probe.children, library.globalEnv)
+                var stubs = [String: ScriptImplementation]()
+                for stub in test.elementChildren where stub.name == "stub" {
+                    let name = try XCTUnwrap(stub.attributes["name"], stub.location)
+                    let params = (stub.attributes["params"] ?? "").split(separator: " ").map(String.init)
+                    let function = ScriptFunction(
+                        name: name, body: .closure(params: params, body: stub.children, env: engine.globalEnv))
+                    stubs[name] = { call in
+                        try await ScriptInterpreter(context: nil).apply(function, call.args, at: call.element)
                     }
                 }
-                let host = try makeHost(test, probes: probes)
+                let context = try makeContext(test, functions: stubs)
                 let outcome: Outcome
                 do {
-                    let value = try await document.evaluate(host: host)
-                    _ = try ScriptResult.snapshot(value, fetchedAt: host.now())
+                    let value = try await document.evaluate(context: context)
+                    _ = try ScriptResult.snapshot(value, fetchedAt: context.now())
                     outcome = .value(value)
                 } catch let error as ScriptError {
                     outcome = .error(error)
@@ -73,22 +71,31 @@ final class ConformanceTests: XCTestCase {
                     XCTFail("\(test.location) \(test.attributes["name"] ?? ""): unexpected \(error)")
                     continue
                 }
-                await check(test, outcome, library: library)
+                await check(test, outcome, engine: engine)
             }
         }
         XCTAssertGreaterThan(count, 0)
     }
 
-    private func makeHost(_ test: ScriptElement, probes: [String: ScriptHost.Probe]) throws -> ScriptHost {
-        let now = try XCTUnwrap(ScriptHostBuiltins.parseFormatted(test.attributes["now"] ?? "2026-01-01T00:00:00Z"))
-        let zone = try XCTUnwrap(TimeZone(identifier: test.attributes["zone"] ?? "UTC"))
-        return ScriptHost(now: { now }, timeZone: zone, probes: probes)
+    private func runTests(_ root: ScriptElement, engine: ScriptEngine) async throws -> Int {
+        for test in root.elementChildren {
+            let context = try makeContext(test, functions: [:])
+            let run = try XCTUnwrap(test.elementChildren.first { $0.name == "run" }, test.location)
+            let outcome = await evaluate(run.children, engine: engine, context: context)
+            await check(test, outcome, engine: engine)
+        }
+        return root.elementChildren.count
     }
 
-    private func evaluate(_ block: [ScriptNode], library: ScriptLibrary, host: ScriptHost) async -> Outcome {
+    private func makeContext(_ test: ScriptElement, functions: [String: ScriptImplementation]) throws -> ScriptContext {
+        let now = try XCTUnwrap(ScriptTime.parseFormatted(test.attributes["now"] ?? "2026-01-01T00:00:00Z"))
+        let zone = try XCTUnwrap(TimeZone(identifier: test.attributes["zone"] ?? "UTC"))
+        return ScriptContext(functions: functions, now: { now }, timeZone: zone)
+    }
+
+    private func evaluate(_ block: [ScriptNode], engine: ScriptEngine, context: ScriptContext) async -> Outcome {
         do {
-            try ScriptValidator.validate(block: block, reserved: library.reserved, builtins: library.builtins)
-            return .value(try await ScriptInterpreter(host: host).evalBlock(block, ScriptEnv(parent: library.globalEnv)))
+            return .value(try await engine.evaluate(block, context: context))
         } catch let error as ScriptError {
             return .error(error)
         } catch {
@@ -96,14 +103,14 @@ final class ConformanceTests: XCTestCase {
         }
     }
 
-    private func check(_ test: ScriptElement, _ outcome: Outcome, library: ScriptLibrary) async {
+    private func check(_ test: ScriptElement, _ outcome: Outcome, engine: ScriptEngine) async {
         let label = "\(test.location) \(test.attributes["name"] ?? "")"
         if let expect = test.elementChildren.first(where: { $0.name == "expect" }) {
             guard case .value(let actual) = outcome else {
                 if case .error(let error) = outcome { XCTFail("\(label): unexpected error \(error)") }
                 return
             }
-            let expected = await evaluate(expect.children, library: library, host: ScriptHost(probes: [:]))
+            let expected = await evaluate(expect.children, engine: engine, context: ScriptContext())
             guard case .value(let expectedValue) = expected else {
                 XCTFail("\(label): <expect> failed: \(expected)")
                 return

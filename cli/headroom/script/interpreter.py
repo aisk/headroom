@@ -19,9 +19,13 @@ from .values import (
 )
 
 if TYPE_CHECKING:
-    from .host import Host
+    from .context import Context
 
+# Limits (SPEC §7).
 MAX_DEPTH = 256
+MAX_STEPS = 1_000_000
+MAX_ITEMS = 1_000_000
+MAX_SCALARS = 8_388_608
 
 
 class Env:
@@ -117,8 +121,13 @@ class Call:
         return self.interpreter.apply(function, arguments, self.element)
 
 
+Implementation = Callable[[Call], Value]
+
+
 class Builtin:
-    __slots__ = ("name", "min_args", "max_args", "attributes", "is_host", "run")
+    """A built-in or host function (SPEC §6.1)."""
+
+    __slots__ = ("name", "min_args", "max_args", "attributes", "effectful", "run")
 
     def __init__(
         self,
@@ -126,17 +135,27 @@ class Builtin:
         min_args: int,
         max_args: Optional[int],
         attributes: AbstractSet[str],
-        is_host: bool,
-        run: Callable[[Call], Value],
+        effectful: bool,
+        run: Optional[Implementation],
     ) -> None:
         self.name = name
         self.min_args = min_args
         # None means any number.
         self.max_args = max_args
         self.attributes = attributes
-        # Host functions are unavailable while module scopes are evaluated.
-        self.is_host = is_host
+        # Effectful functions are unavailable while modules load; each call may supply their implementation.
+        self.effectful = effectful
         self.run = run
+
+
+def check_size(value: Value) -> Value:
+    """Rejects function results over the collection and string limits (SPEC §7)."""
+    if isinstance(value, (list, dict)) and len(value) > MAX_ITEMS:
+        kind = "list" if isinstance(value, list) else "map"
+        raise ScriptError.script(f"a {kind} has more than {MAX_ITEMS} items")
+    if isinstance(value, str) and len(value) > MAX_SCALARS:
+        raise ScriptError.script(f"a string has more than {MAX_SCALARS} characters")
+    return value
 
 
 def step(value: Value, key: str) -> Value:
@@ -152,10 +171,11 @@ def step(value: Value, key: str) -> Value:
 
 
 class Interpreter:
-    def __init__(self, host: Optional[Host]) -> None:
-        # The fetch's host state; None while module scopes are evaluated.
-        self.host = host
+    def __init__(self, context: Optional[Context]) -> None:
+        # The call's context; None while a module loads.
+        self.context = context
         self.depth = 0
+        self.steps = 0
         # Inside <finally>, cancellation is not checked so cleanup can finish.
         self.finally_depth = 0
 
@@ -205,12 +225,15 @@ class Interpreter:
         except RecursionError:
             raise ScriptError("script", f"{element.location}: the script nests too deeply", located=True) from None
 
-    def _check_cancellation(self) -> None:
-        if self.finally_depth == 0 and self.host is not None and self.host.is_cancelled():
+    def _check_limits(self) -> None:
+        self.steps += 1
+        if self.steps > MAX_STEPS:
+            raise ScriptError.script(f"the evaluation took more than {MAX_STEPS} steps")
+        if self.finally_depth == 0 and self.context is not None and self.context.is_cancelled():
             raise Cancelled()
 
     def _eval_element(self, element: Element, env: Env) -> Value:
-        self._check_cancellation()
+        self._check_limits()
         children = element.children
         name = element.name
 
@@ -421,9 +444,14 @@ class Interpreter:
                         upper = "any" if builtin.max_args is None else str(builtin.max_args)
                         expected = f"{builtin.min_args}–{upper}"
                     raise ScriptError.script(f"<{builtin.name}> takes {expected} arguments, got {len(args)}")
-                if builtin.is_host and self.host is None:
-                    raise ScriptError.script(f"<{builtin.name}> is not available outside <fetch>")
-                return builtin.run(Call(element, args, self))
+                run = builtin.run
+                if builtin.effectful:
+                    if self.context is None:
+                        raise ScriptError.script(f"<{builtin.name}> is not available while a module loads")
+                    run = self.context.functions.get(builtin.name, run)
+                if run is None:
+                    raise ScriptError.script(f"<{builtin.name}> is not available")
+                return check_size(run(Call(element, args, self)))
 
             if element.name == function.name and element.attributes:
                 raise ScriptError.script("calls of user functions take no attributes")

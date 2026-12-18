@@ -102,29 +102,55 @@ struct ScriptCall {
     }
 }
 
+typealias ScriptImplementation = (ScriptCall) async throws -> Value
+
+/// A built-in or host function (SPEC §6.1).
 struct ScriptBuiltin {
     let name: String
     let minArgs: Int
     /// `nil` means any number.
     let maxArgs: Int?
     let attributes: Set<String>
-    /// Host functions are unavailable while module scopes are evaluated.
-    let isHost: Bool
-    let run: (ScriptCall) async throws -> Value
+    /// Effectful functions are unavailable while modules load; each call may supply their implementation.
+    let effectful: Bool
+    let run: ScriptImplementation?
+}
+
+/// The limits of SPEC §7.
+enum ScriptLimits {
+    static let maxDepth = 256
+    static let maxSteps = 1_000_000
+    static let maxItems = 1_000_000
+    static let maxScalars = 8_388_608
+
+    /// Rejects function results over the collection and string limits.
+    static func check(_ value: Value) throws -> Value {
+        switch value {
+        case .list(let items) where items.count > maxItems:
+            throw ScriptError.script("a list has more than \(maxItems) items")
+        case .map(let map) where map.count > maxItems:
+            throw ScriptError.script("a map has more than \(maxItems) items")
+        case .string(let text) where text.utf8.count > maxScalars && text.unicodeScalars.count > maxScalars:
+            throw ScriptError.script("a string has more than \(maxScalars) characters")
+        default:
+            return value
+        }
+    }
 }
 
 /// Evaluates script syntax trees (SPEC §3–4). One interpreter runs one evaluation (a module load or a fetch).
 final class ScriptInterpreter {
-    static let maxDepth = 256
+    static let maxDepth = ScriptLimits.maxDepth
 
-    /// The fetch's host state; `nil` while module scopes are evaluated.
-    let host: ScriptHost?
+    /// The call's context; `nil` while a module loads.
+    let context: ScriptContext?
     private var depth = 0
+    private var steps = 0
     /// Inside `<finally>`, cancellation is not checked so cleanup can finish.
     private var finallyDepth = 0
 
-    init(host: ScriptHost?) {
-        self.host = host
+    init(context: ScriptContext?) {
+        self.context = context
     }
 
     func evalBlock(_ nodes: [ScriptNode], _ env: ScriptEnv) async throws -> Value {
@@ -174,7 +200,11 @@ final class ScriptInterpreter {
         }
     }
 
-    private func checkCancellation() throws {
+    private func checkLimits() throws {
+        steps += 1
+        if steps > ScriptLimits.maxSteps {
+            throw ScriptError.script("the evaluation took more than \(ScriptLimits.maxSteps) steps")
+        }
         if finallyDepth == 0 {
             try Task.checkCancellation()
         }
@@ -185,7 +215,7 @@ final class ScriptInterpreter {
     }
 
     private func evalElement(_ element: ScriptElement, _ env: ScriptEnv) async throws -> Value {
-        try checkCancellation()
+        try checkLimits()
         let children = element.children
 
         switch element.name {
@@ -432,10 +462,17 @@ final class ScriptInterpreter {
                     : "\(builtin.minArgs)–\(builtin.maxArgs.map(String.init) ?? "any")"
                 throw ScriptError.script("<\(builtin.name)> takes \(expected) arguments, got \(args.count)")
             }
-            if builtin.isHost && host == nil {
-                throw ScriptError.script("<\(builtin.name)> is not available outside <fetch>")
+            var run = builtin.run
+            if builtin.effectful {
+                guard let context else {
+                    throw ScriptError.script("<\(builtin.name)> is not available while a module loads")
+                }
+                run = context.functions[builtin.name] ?? run
             }
-            return try await builtin.run(ScriptCall(element: element, args: args, interpreter: self))
+            guard let run else {
+                throw ScriptError.script("<\(builtin.name)> is not available")
+            }
+            return try ScriptLimits.check(try await run(ScriptCall(element: element, args: args, interpreter: self)))
         case .closure(let params, let body, let env):
             if element.name == function.name && !element.attributes.isEmpty {
                 throw ScriptError.script("calls of user functions take no attributes")

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<provider-tests provider="antigravity">
+<module-tests module="antigravity" entry="fetch">
 
   <test name="parses grouped buckets from output with log lines around the JSON">
-    <probe name="agy-version"><s>1.2.0</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.2.0</s></stub>
+    <stub name="agy-usage">
       <map>
         <code><num>0</num></code>
         <stdout><![CDATA[INFO starting
@@ -20,7 +20,7 @@
 done]]></stdout>
         <stderr><s/></stderr>
       </map>
-    </probe>
+    </stub>
     <expect>
       <map>
         <windows>
@@ -36,119 +36,119 @@ done]]></stdout>
   </test>
 
   <test name="a failed status with a sign-in error requires sign-in">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>1</num></code><stdout><s>{"status":"ERROR","error":"sign in required"}</s></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <error kind="sign-in" message="Antigravity is not signed in. Run `agy` in a terminal to sign in, then refresh."/>
   </test>
 
   <test name="a structured error is classified from its JSON">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map>
         <code><num>1</num></code>
         <stdout><s>{"status":"ERROR","error":{"detail":"dial tcp: no such host"}}</s></stdout>
         <stderr><s/></stderr>
       </map>
-    </probe>
+    </stub>
     <error kind="general" message="agy exited 1; a network request failed (check network or proxy settings)."/>
   </test>
 
   <test name="an unclassified failed status keeps its status">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>0</num></code><stdout><s>{"status":"ERROR","error":"boom"}</s></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <error kind="general" message="agy usage report failed (ERROR)."/>
   </test>
 
   <test name="a report without the usage command is rejected">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>0</num></code><stdout><s>{"status":"SUCCESS","response":"Hello!"}</s></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <error kind="general" message="agy did not return a usage report."/>
   </test>
 
   <test name="a report without buckets is rejected">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map>
         <code><num>0</num></code>
         <stdout><s>{"status":"success","command":{"name":"usage","data":{"groups":[{"name":"x","buckets":[]}]}}}</s></stdout>
         <stderr><s/></stderr>
       </map>
-    </probe>
+    </stub>
     <error kind="general" message="agy reported no quota buckets for this account."/>
   </test>
 
   <test name="broken JSON is unreadable">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage"><map><code><num>0</num></code><stdout><s>{"status":}</s></stdout><stderr><s/></stderr></map></probe>
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage"><map><code><num>0</num></code><stdout><s>{"status":}</s></stdout><stderr><s/></stderr></map></stub>
     <error kind="general" message="agy returned an unreadable usage report."/>
   </test>
 
   <test name="a login prompt without JSON requires sign-in">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>1</num></code><stdout><s>Select login method:&#10;> Google</s></stdout><stderr><s/></stderr></map>
-    </probe>
+    </stub>
     <error kind="sign-in"/>
   </test>
 
   <test name="a logout message without JSON requires sign-in">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>1</num></code><stdout><s/></stdout><stderr><s>You are not logged into Antigravity.</s></stderr></map>
-    </probe>
+    </stub>
     <error kind="sign-in"/>
   </test>
 
   <test name="a network failure hides the raw output">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map>
         <code><num>1</num></code><stdout><s/></stdout>
         <stderr><s>Get "https://example.com/u/me@example.com": dial tcp: i/o timeout</s></stderr>
       </map>
-    </probe>
+    </stub>
     <error kind="general" message="agy exited 1; a network request failed (check network or proxy settings)."/>
   </test>
 
   <test name="an eligibility failure over the network">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>4</num></code><stdout><s/></stdout><stderr><s>eligibility check failed: proxy error</s></stderr></map>
-    </probe>
+    </stub>
     <error kind="general" message="agy exited 4; the eligibility check failed on a network request (check network or proxy settings)."/>
   </test>
 
   <test name="an ineligible account">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage">
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage">
       <map><code><num>4</num></code><stdout><s/></stdout><stderr><s>Your region: unsupported country</s></stderr></map>
-    </probe>
+    </stub>
     <error kind="general" message="agy exited 4; the account is not eligible for Antigravity."/>
   </test>
 
   <test name="an unknown failure uses a fixed message">
-    <probe name="agy-version"><s>1.1.11</s></probe>
-    <probe name="agy-usage"><map><code><num>2</num></code><stdout><s>panic: something</s></stdout><stderr><s/></stderr></map></probe>
+    <stub name="agy-version"><s>1.1.11</s></stub>
+    <stub name="agy-usage"><map><code><num>2</num></code><stdout><s>panic: something</s></stdout><stderr><s/></stderr></map></stub>
     <error kind="general" message="agy exited 2 without a usage report."/>
   </test>
 
   <test name="an unreadable version">
-    <probe name="agy-version"><null/></probe>
+    <stub name="agy-version"><null/></stub>
     <error kind="general" message="Could not determine the agy version; skipping the usage report."/>
   </test>
 
   <test name="an old version">
-    <probe name="agy-version"><s>1.1.9</s></probe>
+    <stub name="agy-version"><s>1.1.9</s></stub>
     <error kind="general" message="agy 1.1.9 is too old for usage reports; update to 1.1.11 or later."/>
   </test>
   <test name="a missing CLI gets install instructions">
-    <probe name="agy-version"><fail kind="not-found">not found.</fail></probe>
+    <stub name="agy-version"><fail kind="not-found">not found.</fail></stub>
     <error kind="general" message="agy CLI not found. Install Antigravity CLI and run `agy` once to sign in."/>
   </test>
-</provider-tests>
+</module-tests>

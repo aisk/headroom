@@ -21,14 +21,14 @@ public struct ScriptUsageProvider: UsageProvider {
     public func fetch() async throws -> UsageSnapshot {
         let session = MacProbeSession()
         defer { session.close() }
-        return try await document.fetchSnapshot(host: ScriptHost(probes: session.probes()))
+        return try await document.fetchSnapshot(context: ScriptContext(functions: session.functions()))
     }
 }
 
-/// Finds and loads the bundled scripts (SPEC §1.1).
+/// Finds and loads the bundled scripts (PROFILE.md §1).
 public enum ScriptCatalog {
     /// Release builds read only the app bundle's `Resources/core`. Debug builds also honour
-    /// `HEADROOM_CORE_DIR` and fall back to the repository's `core` folder.
+    /// `HEADROOM_CORE_DIR` and fall back to the repository's `core/headroom` folder.
     public static var coreDirectory: URL? {
         #if DEBUG
         if let override = ProcessInfo.processInfo.environment["HEADROOM_CORE_DIR"], !override.isEmpty {
@@ -41,11 +41,11 @@ public enum ScriptCatalog {
             return bundled
         }
         #if DEBUG
-        // Sources/HeadroomCore/Script/ScriptUsageProvider.swift -> repository root.
+        // macos/Sources/HeadroomCore/Providers/Scripted/ScriptUsageProvider.swift -> repository root.
         let repository = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
-        return repository.appendingPathComponent("core", isDirectory: true)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return repository.appendingPathComponent("core/headroom", isDirectory: true)
         #else
         return nil
         #endif
@@ -54,12 +54,13 @@ public enum ScriptCatalog {
     /// Loads the prelude and the named provider scripts from `directory`.
     public static func loadProviders(_ ids: [String], from directory: URL) async throws -> [ScriptUsageProvider] {
         let prelude = try Data(contentsOf: directory.appendingPathComponent("prelude.xml"))
-        let library = try await ScriptLibrary.load(prelude: prelude)
+        let engine = try await HeadroomProfile.makeEngine(prelude: prelude)
         var providers = [ScriptUsageProvider]()
         for id in ids {
             let file = "\(id).xml"
             let data = try Data(contentsOf: directory.appendingPathComponent("providers").appendingPathComponent(file))
-            providers.append(ScriptUsageProvider(document: try await library.loadProvider(data, file: file)))
+            let module = try await engine.load(data, file: file)
+            providers.append(ScriptUsageProvider(document: try ScriptProviderDocument(module: module)))
         }
         return providers
     }

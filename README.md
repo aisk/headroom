@@ -18,6 +18,15 @@ It does not talk to any vendor server itself and never reads your credentials. I
 
 Each folder builds on its own; see its README.
 
+## Shared core
+
+The macOS app and the command line read usage through the same scripts, kept once in [`core/`](core):
+
+| Folder | Contents |
+| --- | --- |
+| [`core/lang/`](core/lang) | Headroom Script, a small embeddable language written as XML: [spec](core/lang/SPEC.md) and conformance tests. |
+| [`core/headroom/`](core/headroom) | The Headroom profile: [host functions and results](core/headroom/PROFILE.md), the prelude, one script per provider, and their tests. |
+
 ## License
 
 Headroom is licensed under the [GNU General Public License v3.0](LICENSE). Privacy policy: [PRIVACY.md](PRIVACY.md).

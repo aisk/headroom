@@ -22,7 +22,7 @@ headroom [provider ...] [--json] [--debug]
 - `--debug` writes script errors and script `log` output to standard error.
 - The exit status is 0 when every provider answered, 1 when one failed, 2 when the scripts could not be loaded.
 
-It runs the same provider scripts (`core/providers/*.xml`) and the same probes as the apps, so the same rules hold: it only runs fixed commands that send no prompts and spend no tokens, and never reads your credentials. See [core/SPEC.md](../core/SPEC.md).
+It runs the same provider scripts (`core/headroom/providers/*.xml`) and the same probes as the apps, so the same rules hold: it only runs fixed commands that send no prompts and spend no tokens, and never reads your credentials. See [core/SPEC.md](../core/SPEC.md).
 
 ## Requirements
 
@@ -51,8 +51,9 @@ The code is fully type annotated and must keep running on Python 3.9 (`from __fu
 
 | Path | Contents |
 | --- | --- |
-| `headroom/script/` | The interpreter: values, XML documents, evaluator, built-ins, JSON, regex, time. |
+| `headroom/script/` | The Headroom Script interpreter (`core/lang/SPEC.md`): values, XML documents, evaluator, standard library, JSON, regex, time. Knows nothing about providers. |
+| `headroom/profile.py`, `headroom/resets.py` | The Headroom profile (`core/headroom/PROFILE.md`): host functions, provider modules, results, reset descriptions. |
 | `headroom/probes/` | Probes: locating CLIs, running processes, the Codex JSON-RPC client. |
 | `headroom/providers.py` | Loading the scripts and running fetches. |
 | `headroom/__main__.py` | Arguments and output. |
-| `tests/` | `test_conformance.py` runs `core/conformance`; `test_probes.py` runs scripts against fake CLIs. |
+| `tests/` | `test_conformance.py` runs `core/lang/conformance` and `core/headroom/conformance`; `test_probes.py` runs scripts against fake CLIs. |

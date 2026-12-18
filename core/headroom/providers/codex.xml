@@ -3,7 +3,11 @@
   Codex rate limits, from the CLI's own JSON-RPC server `codex app-server` (probe codex-usage), the same
   channel the official IDE integrations use. The probe runs it read-only and starts no model turn.
 -->
-<provider id="codex" name="Codex" binary="codex">
+<module lang="1" profile="headroom/1">
+
+  <let name="provider">
+    <map><id>codex</id><name>Codex</name><binary>codex</binary></map>
+  </let>
 
   <let name="default-limit-id"><s>codex</s></let>
 
@@ -148,28 +152,30 @@
     </fn>
   </let>
 
-  <fetch>
-    <let name="usage">
-      <try>
-        <codex-usage/>
-        <catch kinds="not-found"><fail>Codex CLI not found. Install it and run `codex login`.</fail></catch>
-      </try>
-    </let>
-    <check-account><get name="usage" path="account"/></check-account>
+  <let name="fetch">
+    <fn params="">
+      <let name="usage">
+        <try>
+          <codex-usage/>
+          <catch kinds="not-found"><fail>Codex CLI not found. Install it and run `codex login`.</fail></catch>
+        </try>
+      </let>
+      <check-account><get name="usage" path="account"/></check-account>
 
-    <let name="limits-error"><get name="usage" path="rate-limits-error"/></let>
-    <when>
-      <get name="limits-error"/>
+      <let name="limits-error"><get name="usage" path="rate-limits-error"/></let>
       <when>
-        <and>
-          <eq><get name="limits-error" path="kind"/>rpc</eq>
-          <is-authentication-failure><get name="limits-error" path="message"/></is-authentication-failure>
-        </and>
-        <fail kind="sign-in">Codex login expired or is invalid. Run `codex login`.</fail>
+        <get name="limits-error"/>
+        <when>
+          <and>
+            <eq><get name="limits-error" path="kind"/>rpc</eq>
+            <is-authentication-failure><get name="limits-error" path="message"/></is-authentication-failure>
+          </and>
+          <fail kind="sign-in">Codex login expired or is invalid. Run `codex login`.</fail>
+        </when>
+        <raise><get name="limits-error"/></raise>
       </when>
-      <raise><get name="limits-error"/></raise>
-    </when>
 
-    <parse-limits><get name="usage" path="rate-limits"/><get name="usage" path="account"/></parse-limits>
-  </fetch>
-</provider>
+      <parse-limits><get name="usage" path="rate-limits"/><get name="usage" path="account"/></parse-limits>
+    </fn>
+  </let>
+</module>
