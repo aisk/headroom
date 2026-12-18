@@ -204,3 +204,98 @@ public class ClaudeUsageParserTests
             ClaudeUsageParser.Parse("What's contributing to your usage?\n  54% used by skills", Now));
     }
 }
+
+public class GrokUsageJsonParserTests
+{
+    [Fact]
+    public void ParsesPoolAndPayAsYouGoWithoutScalingPercent()
+    {
+        var result = JsonNode.Parse("""{"status":"ok","plan":"Ultra","period":"weekly","usedPercent":0.42,"resetsAt":"2026-06-08T00:00:00Z","payAsYouGo":{"mode":"limited","usedCents":1250,"limitCents":5000}}""")!.AsObject();
+        var snapshot = GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch);
+        Assert.Equal("Ultra", snapshot.Plan);
+        Assert.Equal(2, snapshot.Windows.Count);
+        Assert.Equal("Weekly", snapshot.Windows[0].Label);
+        Assert.Equal(0.42, snapshot.Windows[0].UsedPercent);
+        Assert.Equal(DateTimeOffset.Parse("2026-06-08T00:00:00Z"), snapshot.Windows[0].ResetsAt);
+        Assert.Equal(25, snapshot.Windows[1].UsedPercent);
+    }
+
+    [Fact]
+    public void ParsesMillisecondsAndIgnoresDisabledPayAsYouGo()
+    {
+        var result = JsonNode.Parse("""{"status":"ok","period":"monthly","usedPercent":64.5,"resetsAtMs":1767830400000,"payAsYouGo":{"mode":"disabled","usedCents":1,"limitCents":2}}""")!.AsObject();
+        var window = Assert.Single(GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch).Windows);
+        Assert.Equal("Monthly", window.Label);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1767830400000), window.ResetsAt);
+    }
+
+    [Fact]
+    public void SignedOutIsSignInRequired()
+    {
+        var result = JsonNode.Parse("""{"status":"not_signed_in"}""")!.AsObject();
+        var error = Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() => GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch));
+        Assert.Equal(Headroom.Core.Usage.UsageErrorKind.SignInRequired, error.Kind);
+    }
+
+    [Fact]
+    public void MissingUsageDoesNotInventPercentage()
+    {
+        var result = JsonNode.Parse("""{"status":"ok","usedPercent":null,"payAsYouGo":{"mode":"limited","limitCents":5000}}""")!.AsObject();
+        var snapshot = GrokUsageJsonParser.Parse(result, DateTimeOffset.UnixEpoch);
+        Assert.Empty(snapshot.Windows);
+        Assert.NotNull(snapshot.Note);
+    }
+}
+
+public class GrokCliResponseTests
+{
+    [Theory]
+    [InlineData("grok 1.0.0", false)]
+    [InlineData("2.0.0", true)]
+    [InlineData("grok 3.1.2", true)]
+    public void SelectsProtocolFromVersion(string version, bool modern)
+    {
+        Assert.Equal(modern, GrokCliResponse.IsModern(new(0, version, "")));
+    }
+
+    [Theory]
+    [InlineData(0, "unknown")]
+    [InlineData(1, "2.0.0")]
+    public void UnknownVersionDoesNotGuessClassic(int exitCode, string output)
+    {
+        Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() => GrokCliResponse.IsModern(new(exitCode, output, "")));
+    }
+
+    [Fact]
+    public void ModernSignedOutStderrRequiresSignIn()
+    {
+        var error = Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() =>
+            GrokCliResponse.ParseUsage(new(1, "", "Error: Not signed in."), DateTimeOffset.UnixEpoch));
+        Assert.Equal(Headroom.Core.Usage.UsageErrorKind.SignInRequired, error.Kind);
+    }
+
+    [Fact]
+    public void TeamManagedPlainTextIsReported()
+    {
+        var snapshot = GrokCliResponse.ParseUsage(new(0, "Usage is managed by your team.", ""), DateTimeOffset.UnixEpoch);
+        Assert.Empty(snapshot.Windows);
+        Assert.Contains("managed", snapshot.Note);
+    }
+
+    [Fact]
+    public void ModernFailureIsNotMaskedByJson()
+    {
+        var error = Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() =>
+            GrokCliResponse.ParseUsage(new(1, "{\"status\":\"ok\"}", "Error: service unavailable"), DateTimeOffset.UnixEpoch));
+        Assert.Contains("service unavailable", error.Message);
+    }
+
+    [Theory]
+    [InlineData("unexpected text")]
+    [InlineData("{invalid")]
+    public void UnexpectedModernResponseIsAnError(string output)
+    {
+        Assert.Throws<Headroom.Core.Usage.UsageProviderException>(() =>
+            GrokCliResponse.ParseUsage(new(0, output, ""), DateTimeOffset.UnixEpoch));
+    }
+}

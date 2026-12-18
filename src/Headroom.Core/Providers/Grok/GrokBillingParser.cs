@@ -60,7 +60,7 @@ public static class GrokBillingParser
             Note: notes.Count == 0 ? null : string.Join(' ', notes));
     }
 
-    private static string PeriodLabel(string? type, DateTimeOffset? start, DateTimeOffset? end)
+    internal static string PeriodLabel(string? type, DateTimeOffset? start, DateTimeOffset? end)
     {
         if (type is not null)
         {
@@ -97,7 +97,7 @@ public static class GrokBillingParser
 
     private static double? Cents(JsonNode? node) => ReadDouble(node is JsonObject o ? o["val"] : node);
 
-    private static double? ReadDouble(JsonNode? node)
+    internal static double? ReadDouble(JsonNode? node)
     {
         if (node is not JsonValue value)
         {
@@ -116,7 +116,7 @@ public static class GrokBillingParser
             : null;
     }
 
-    private static DateTimeOffset? ReadDate(JsonNode? node) =>
+    internal static DateTimeOffset? ReadDate(JsonNode? node) =>
         node?.ToString() is { } text &&
         DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
             ? date
