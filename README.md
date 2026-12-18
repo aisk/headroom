@@ -1,10 +1,22 @@
 # Headroom
 
-<img src="windows/docs/screenshot.png" alt="Headroom usage panel" align="right" width="287">
-
 Headroom shows how much quota you have left in your AI coding CLIs: **Antigravity**, **Claude Code**, **Codex**, and **Grok**.
 
 It never talks to vendor servers itself and never reads your credentials: it asks the CLIs you have already signed in for their usage, the same way you would by hand.
+
+![Headroom on macOS and Windows](docs/screenshot.png)
+
+## Frontends
+
+| Folder | Platform | Status |
+| --- | --- | --- |
+| [`windows/`](windows) | Windows tray app (C#, WinUI 3) | Microsoft Store |
+| [`macos/`](macos) | macOS menu bar app (Swift, SwiftUI) | DMG releases |
+| [`cli/`](cli) | Command line for macOS and Linux (Python, one-file zipapp) | Build from source |
+
+Each folder builds on its own; see its README.
+
+<a href="https://apps.microsoft.com/detail/9N2X3T516ZFW?mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Get it from Microsoft" width="200"></a>
 
 ## How it works
 
@@ -28,18 +40,6 @@ Headroom is designed to avoid both:
 - **Signed-out CLIs are not hammered.** Claude Code's login is checked first; a signed-out agy is not polled again until you refresh by hand.
 
 The traffic is what the CLI sends when you check usage by hand, a few times an hour. This is no guarantee from any vendor; check their terms if unsure.
-
-<br clear="right">
-
-## Frontends
-
-| Folder | Platform | Status |
-| --- | --- | --- |
-| [`windows/`](windows) | Windows tray app (C#, WinUI 3) | [Microsoft Store](https://apps.microsoft.com/detail/9N2X3T516ZFW?mode=direct) |
-| [`macos/`](macos) | macOS menu bar app (Swift, SwiftUI) | DMG releases |
-| [`cli/`](cli) | Command line for macOS and Linux (Python, one-file zipapp) | Build from source |
-
-Each folder builds on its own; see its README.
 
 ## Headroom Script
 
