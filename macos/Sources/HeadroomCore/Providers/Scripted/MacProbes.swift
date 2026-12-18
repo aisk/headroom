@@ -1,6 +1,6 @@
 import Foundation
 
-/// The macOS probes (SPEC §8). One session serves one fetch: it locates binaries and caches versions.
+/// The macOS probes (PROFILE.md §5). One session serves one fetch: it locates binaries and caches versions.
 final class MacProbeSession: @unchecked Sendable {
     struct CLI {
         let binary: String
@@ -224,7 +224,7 @@ final class MacProbeSession: @unchecked Sendable {
     }
 }
 
-/// A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (SPEC §8.5).
+/// A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (PROFILE.md §5.6).
 final class ScriptRpcClient: @unchecked Sendable {
     private let process: ChildProcess
     private let label: String

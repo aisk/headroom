@@ -14,7 +14,7 @@ Language version: **1**.
 
 ### 1.1 Loading
 
-Documents are UTF-8. A document with a `DOCTYPE` declaration is rejected. XML normalizes line breaks to `\n`; a carriage return is written `&#13;`. XML 1.0 cannot contain most control characters (U+0000–U+001F other than tab, line feed and carriage return), not even as character references; a script that needs one builds it with `json-parse` (`"\u001b"`).
+Documents are UTF-8: a document that is not valid UTF-8 or whose XML declaration names another encoding is rejected, and so is a document with a `DOCTYPE` declaration. Elements nest at most 64 deep. XML normalizes line breaks to `\n`; a carriage return is written `&#13;`. XML 1.0 cannot contain most control characters (U+0000–U+001F other than tab, line feed and carriage return), not even as character references; a script that needs one builds it with `json-parse` (`"\u001b"`).
 
 Where documents come from is the host's decision. A host that ships scripts with the application should load them only from inside the shipped program, never from a path the user's environment controls.
 
@@ -221,7 +221,7 @@ The clock, the local time zone and the log come from the call's context (§6.3),
 | Function | Value |
 | --- | --- |
 | `now` | The current time as `YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds). |
-| `parse-time x` | `x` as `YYYY-MM-DDTHH:MM:SSZ`, truncated to whole seconds, or `null` when it cannot be read or is `null`. `x` is a number of seconds since the Unix epoch, a string holding such a number, an ISO 8601 date-time string (`T` or a space between date and time) with an optional fraction of any length and an offset or `Z` (none means UTC), or a date `YYYY-MM-DD` (midnight UTC). |
+| `parse-time x` | `x` as `YYYY-MM-DDTHH:MM:SSZ`, truncated to whole seconds, or `null` when it cannot be read, is `null`, or falls outside the years 1–9999. `x` is a number of seconds since the Unix epoch, a string holding such a number, an ISO 8601 date-time string (`T` or a space between date and time) with an optional fraction of any length and an offset or `Z` (none means UTC), or a date `YYYY-MM-DD` (midnight UTC). |
 | `log parts…` | Hands the concatenated text forms to the context's log, if it has one; otherwise does nothing. Value `null`. |
 
 ## 6. Embedding
@@ -261,7 +261,7 @@ Values cross the boundary as the host language's null, booleans, doubles, string
 
 These hold in every interpreter, so a script behaves the same on every host:
 
-- Calls nest at most 256 deep.
+- Calls nest at most 256 deep, and a document's elements at most 64 (§1.1).
 - An evaluation (loading one module, or one call from the host) evaluates at most 1,000,000 elements.
 - A list or map has at most 1,000,000 items, and a string at most 8,388,608 scalars; a built-in or host function result over a limit is a `script` error.
 - JSON nests at most 64 deep (§5.3); regex limits are in §5.4.

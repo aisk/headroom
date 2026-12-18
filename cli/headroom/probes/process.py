@@ -1,21 +1,25 @@
-"""Running CLI processes for probes (SPEC §8.1), on macOS and Linux."""
+"""Running CLI processes for probes (PROFILE.md §5.2), on macOS and Linux."""
 
 from __future__ import annotations
 
 import os
 import queue
+import select
 import signal
 import subprocess
 import threading
 import time
-from typing import IO, Dict, List, Mapping, Optional
+from typing import IO, Callable, Dict, List, Mapping, Optional
 
 from ..script.context import Context
 from ..script import jsonvalue
 from ..script.values import Cancelled, ScriptError, ScriptMap, Value, first_line
 
 MAX_OUTPUT = 1024 * 1024
+MAX_LINE = 16 * 1024 * 1024
 _POLL = 0.1
+# How long readers keep draining after the process tree is killed.
+DRAIN_TIME = 2.0
 
 
 def child_environment(overrides: Mapping[str, Optional[str]], search_path: str) -> Dict[str, str]:
@@ -39,19 +43,61 @@ def kill_tree(process: "subprocess.Popen[bytes]") -> None:
         pass
 
 
-def _drain(stream: IO[bytes], keep: List[bytes]) -> None:
-    """Reads a pipe to its end, keeping the first MAX_OUTPUT bytes."""
-    size = 0
-    try:
-        while True:
-            chunk = stream.read1(65536) if hasattr(stream, "read1") else stream.read(65536)
-            if not chunk:
-                break
-            if size < MAX_OUTPUT:
-                keep.append(chunk[: MAX_OUTPUT - size])
-                size += len(chunk)
-    except (OSError, ValueError):
-        pass
+class _PipeReader:
+    """Reads a pipe on a daemon thread until its end. Once `stop` is called, it gives up after DRAIN_TIME
+    even if a helper that left the process group still holds the pipe open."""
+
+    def __init__(self, stream: IO[bytes], on_chunk: Callable[[bytes], None], on_end: Callable[[], None] = lambda: None):
+        self._stream = stream
+        self._on_chunk = on_chunk
+        self._on_end = on_end
+        self._give_up_at: Optional[float] = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def should_stop(self) -> bool:
+        give_up_at = self._give_up_at
+        return give_up_at is not None and time.monotonic() >= give_up_at
+
+    def _run(self) -> None:
+        fd = self._stream.fileno()
+        try:
+            while True:
+                ready, _, _ = select.select([fd], [], [], _POLL)
+                if not ready:
+                    if self.should_stop():
+                        break
+                    continue
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                self._on_chunk(chunk)
+        except (OSError, ValueError):
+            pass
+        self._on_end()
+
+    def stop(self) -> None:
+        if self._give_up_at is None:
+            self._give_up_at = time.monotonic() + DRAIN_TIME
+
+    def finish(self) -> None:
+        """Stops, waits for the thread, and closes the pipe."""
+        self.stop()
+        self._thread.join(DRAIN_TIME + 1)
+        if not self._thread.is_alive():
+            self._stream.close()
+
+
+def _keeper(keep: List[bytes]) -> Callable[[bytes], None]:
+    """Keeps the first MAX_OUTPUT bytes and drops the rest, so the pipe never fills."""
+    size = [0]
+
+    def on_chunk(chunk: bytes) -> None:
+        if size[0] < MAX_OUTPUT:
+            keep.append(chunk[: MAX_OUTPUT - size[0]])
+            size[0] += len(chunk)
+
+    return on_chunk
 
 
 def _start(executable: str, arguments: List[str], **options: object) -> "subprocess.Popen[bytes]":
@@ -78,12 +124,7 @@ def run(
     assert process.stdout is not None and process.stderr is not None
     out: List[bytes] = []
     err: List[bytes] = []
-    readers = [
-        threading.Thread(target=_drain, args=(process.stdout, out), daemon=True),
-        threading.Thread(target=_drain, args=(process.stderr, err), daemon=True),
-    ]
-    for reader in readers:
-        reader.start()
+    readers = [_PipeReader(process.stdout, _keeper(out)), _PipeReader(process.stderr, _keeper(err))]
 
     try:
         deadline = time.monotonic() + timeout
@@ -102,9 +143,9 @@ def run(
         kill_tree(process)
         process.wait()
         for reader in readers:
-            reader.join(2)
-        process.stdout.close()
-        process.stderr.close()
+            reader.stop()
+        for reader in readers:
+            reader.finish()
 
     result: ScriptMap = {
         "code": float(process.returncode),
@@ -115,7 +156,7 @@ def run(
 
 
 class RpcClient:
-    """A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (SPEC §8.5)."""
+    """A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (PROFILE.md §5.6)."""
 
     def __init__(
         self, executable: str, arguments: List[str], label: str, context: Context, environment: Dict[str, str]
@@ -123,39 +164,62 @@ class RpcClient:
         self.label = label
         self.context = context
         self.next_id = 0
-        self.lines: "queue.Queue[Optional[str]]" = queue.Queue()
+        # Bounded, so a server that floods its output cannot fill the memory.
+        self.lines: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=1000)
         self.stderr: List[str] = []
         self.stderr_size = 0
+        self._pending = bytearray()
+        self._stderr_pending = bytearray()
         self.process = _start(
             executable, arguments, cwd="/", env=environment,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )  # fmt: skip
+        assert self.process.stdout is not None and self.process.stderr is not None
         self.readers = [
-            threading.Thread(target=self._read_stdout, daemon=True),
-            threading.Thread(target=self._read_stderr, daemon=True),
+            _PipeReader(self.process.stdout, self._read_stdout, self._end_stdout),
+            _PipeReader(self.process.stderr, self._read_stderr, self._end_stderr),
         ]
-        for reader in self.readers:
-            reader.start()
 
-    def _read_stdout(self) -> None:
-        assert self.process.stdout is not None
-        try:
-            for raw in self.process.stdout:
-                self.lines.put(raw.decode("utf-8", "replace").rstrip("\r\n"))
-        except (OSError, ValueError):
-            pass
-        self.lines.put(None)
+    def _put(self, line: Optional[str]) -> None:
+        while not self.readers[0].should_stop():
+            try:
+                self.lines.put(line, timeout=_POLL)
+                return
+            except queue.Full:
+                continue
 
-    def _read_stderr(self) -> None:
-        assert self.process.stderr is not None
-        try:
-            for raw in self.process.stderr:
-                if self.stderr_size < 16 * 1024:
-                    line = raw.decode("utf-8", "replace").rstrip("\r\n")
-                    self.stderr.append(line)
-                    self.stderr_size += len(raw)
-        except (OSError, ValueError):
-            pass
+    def _read_stdout(self, chunk: bytes) -> None:
+        self._pending += chunk
+        while True:
+            newline = self._pending.find(b"\n")
+            if newline < 0:
+                break
+            raw = bytes(self._pending[:newline])
+            del self._pending[: newline + 1]
+            self._put(raw.decode("utf-8", "replace").rstrip("\r"))
+        if len(self._pending) > MAX_LINE:
+            # A runaway line without a newline is no JSON-RPC message.
+            self._pending.clear()
+
+    def _end_stdout(self) -> None:
+        if self._pending:
+            self._put(self._pending.decode("utf-8", "replace").rstrip("\r"))
+            self._pending.clear()
+        self._put(None)
+
+    def _read_stderr(self, chunk: bytes) -> None:
+        if self.stderr_size >= 16 * 1024:
+            return
+        self.stderr_size += len(chunk)
+        self._stderr_pending += chunk
+        *complete, rest = self._stderr_pending.split(b"\n")
+        self._stderr_pending = bytearray(rest)
+        self.stderr.extend(raw.decode("utf-8", "replace").rstrip("\r") for raw in complete)
+
+    def _end_stderr(self) -> None:
+        if self._stderr_pending:
+            self.stderr.append(self._stderr_pending.decode("utf-8", "replace").rstrip("\r"))
+            self._stderr_pending.clear()
 
     def _write(self, message: ScriptMap) -> None:
         assert self.process.stdin is not None
@@ -188,7 +252,7 @@ class RpcClient:
             except queue.Empty:
                 continue
             if line is None:
-                self.lines.put(None)  # later requests see the end too
+                self._put(None)  # later requests see the end too
                 self._wait_for_stderr()
                 detail = first_line(self._last_stderr_line())
                 raise ScriptError(
@@ -237,7 +301,6 @@ class RpcClient:
         kill_tree(self.process)
         self.process.wait()
         for reader in self.readers:
-            reader.join(2)
-        for stream in (self.process.stdout, self.process.stderr):
-            if stream is not None:
-                stream.close()
+            reader.stop()
+        for reader in self.readers:
+            reader.finish()

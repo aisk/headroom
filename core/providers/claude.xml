@@ -108,10 +108,12 @@
     </fn>
   </let>
 
-  <!-- Panel form used by the interactive TUI: a header line, then a percentage line, then a reset line. -->
+  <!-- Panel form used by the interactive TUI: a header line, then a percentage line, then a reset line.
+       Lines are trimmed, and the patterns avoid neighbouring quantifiers over the same characters, so they
+       run in linear time on whatever the CLI prints. -->
   <let name="is-header">
     <fn params="line">
-      <test pattern="^\s*(?&lt;label&gt;Current (?:session|week)[^:]*?)\s*:?\s*$" ignore-case="true"><get name="line"/></test>
+      <test pattern="^(?&lt;label&gt;Current (?:session|week)(?:[^:\s]|\s+[^:\s])*)\s*:?$" ignore-case="true"><get name="line"/></test>
     </fn>
   </let>
 
@@ -188,7 +190,11 @@
   <let name="parse-usage">
     <fn params="output">
       <let name="all-lines">
-        <for name="line"><lines><strip-ansi><get name="output"/></strip-ansi></lines><trim-end><get name="line"/></trim-end></for>
+        <!-- Lines longer than a terminal line are no panel lines; they are blanked before any pattern runs. -->
+        <for name="line">
+          <lines><strip-ansi><get name="output"/></strip-ansi></lines>
+          <if><gt><len><get name="line"/></len><num>400</num></gt><s/><trim><get name="line"/></trim></if>
+        </for>
       </let>
       <!-- Usage insights below this header contain percentages that are not quotas. -->
       <let name="insights">
@@ -210,10 +216,10 @@
         <for name="line" index="i">
           <get name="rows"/>
           <let name="inline">
-            <match pattern="^\s*(?&lt;label&gt;Current [^:]+?)\s*:\s*(?&lt;pct&gt;\d+(?:\.\d+)?)\s*%\s*(?&lt;kind&gt;used|left)\b(?:\s*[·•|-]\s*(?&lt;reset&gt;.+?))?\s*$" ignore-case="true"><get name="line"/></match>
+            <match pattern="^(?&lt;label&gt;Current (?:[^:\s]|\s+[^:\s])+)\s*:\s*(?&lt;pct&gt;\d+(?:\.\d+)?)\s*%\s*(?&lt;kind&gt;used|left)\b(?:\s*[·•|-]\s*(?&lt;reset&gt;\S.*))?$" ignore-case="true"><get name="line"/></match>
           </let>
           <let name="header">
-            <match pattern="^\s*(?&lt;label&gt;Current (?:session|week)[^:]*?)\s*:?\s*$" ignore-case="true"><get name="line"/></match>
+            <match pattern="^(?&lt;label&gt;Current (?:session|week)(?:[^:\s]|\s+[^:\s])*)\s*:?$" ignore-case="true"><get name="line"/></match>
           </let>
           <cond>
             <case>

@@ -90,7 +90,7 @@ def parse_reset(text: str, now: float, local: tzinfo) -> Optional[float]:
         return None
     day = int(match.group("day"))
     year_text, time_text = match.group("year"), match.group("time")
-    # Full month names have no forms with a year (SPEC §6).
+    # Full month names have no forms with a year (PROFILE.md §6).
     if long_name and year_text is not None:
         return None
     hour = minute = 0

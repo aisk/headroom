@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import AbstractSet, Callable, List, Optional
@@ -93,6 +94,19 @@ def load_provider(engine: Engine, data: bytes, file: str) -> Provider:
 # MARK: - Results (PROFILE.md §3)
 
 
+MAX_TEXT = 500
+_SPACING = re.compile("[\t\n\r]")
+# Other control characters (C0, DEL, C1) and bidirectional overrides could drive a terminal or reorder text.
+_UNSAFE = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def display_text(text: str) -> str:
+    """Text from a CLI made safe to show: tabs and line breaks become spaces, other control characters
+    become `?`, and it is cut to MAX_TEXT characters (PROFILE.md §3)."""
+    text = _UNSAFE.sub("?", _SPACING.sub(" ", text))
+    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
 @dataclass
 class Window:
     label: str
@@ -115,6 +129,7 @@ class UsageError(Exception):
     """A provider's failure as the frontend shows it."""
 
     def __init__(self, message: str, sign_in: bool = False) -> None:
+        message = display_text(message)
         super().__init__(message)
         self.message = message
         self.sign_in = sign_in
@@ -128,8 +143,10 @@ def _check_keys(entries: ScriptMap, allowed: AbstractSet[str], what: str) -> Non
 
 def _optional_string(entries: ScriptMap, key: str) -> Optional[str]:
     value = entries.get(key)
-    if value is None or isinstance(value, str):
-        return value
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return display_text(value)
     raise ScriptError.script(f"{key} must be a string or null, not {type_name(value)}")
 
 
@@ -147,7 +164,7 @@ def _window(entries: ScriptMap) -> Window:
         if resets_at is None:
             raise ScriptError.script(f"resets-at must be YYYY-MM-DDTHH:MM:SSZ, not {text}")
     return Window(
-        label=label,
+        label=display_text(label),
         used=min(max(used, 0.0), 100.0),
         group=_optional_string(entries, "group"),
         resets_at=resets_at,

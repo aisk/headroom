@@ -85,10 +85,10 @@ public enum CliProcess {
         return line.count <= maxLength ? line : String(line.prefix(maxLength)) + "…"
     }
 
-    /// Parses the leading "major.minor.patch" from version output.
+    /// Parses the first "major.minor[.patch]" in the first 200 characters of version output.
     public static func parseVersion(_ text: String?) -> CliVersion? {
         guard let text,
-              let match = text.firstMatch(of: #/(\d+)\.(\d+)(?:\.(\d+))?/#),
+              let match = String(text.prefix(200)).firstMatch(of: #/([0-9]+)\.([0-9]+)(?:\.([0-9]+))?/#),
               let major = Int(match.1), let minor = Int(match.2)
         else {
             return nil

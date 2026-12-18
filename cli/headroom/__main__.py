@@ -6,14 +6,14 @@ import argparse
 import json
 import os
 import sys
+import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
 from . import __version__
-from .profile import Provider, Snapshot, UsageError, Window
+from .profile import FETCH_DEADLINE, Provider, Snapshot, UsageError, Window, display_text
 from .providers import PROVIDER_IDS, fetch, is_installed, is_packaged, load_providers
 from .script.context import Context
 from .script.timefmt import format_time
@@ -155,33 +155,54 @@ def render_json(outcomes: Sequence[Outcome]) -> str:
 
 def _debug_log(provider: str) -> Callable[[str], None]:
     def log(message: str) -> None:
-        sys.stderr.write(f"[{provider}] {message}\n")
+        sys.stderr.write(f"[{provider}] {display_text(message)}\n")
 
     return log
 
 
+# A fetch stops itself at its deadline; this is for one stuck where it cannot notice (inside a regular
+# expression match, say). Its thread is a daemon and is left behind.
+_GRACE = 5.0
+
+
 def run_fetches(documents: Sequence[Provider], debug: bool) -> List[Outcome]:
     contexts = [Context(log=_debug_log(document.id) if debug else None) for document in documents]
+    results: Dict[int, Union[Snapshot, UsageError]] = {}
 
-    def one(document: Provider, context: Context) -> Union[Snapshot, UsageError]:
+    def one(index: int, document: Provider, context: Context) -> None:
         try:
-            return fetch(document, context)
+            results[index] = fetch(document, context)
         except UsageError as error:
-            return error
+            results[index] = error
+        except Exception as error:  # noqa: BLE001 - one provider's bug must not take the others down
+            if debug:
+                sys.stderr.write(f"[{document.id}] {type(error).__name__}: {display_text(str(error))}\n")
+            results[index] = UsageError(f"{document.name} failed unexpectedly: {type(error).__name__}.")
 
-    with ThreadPoolExecutor(max_workers=max(len(documents), 1)) as pool:
-        futures: List[Future[Union[Snapshot, UsageError]]] = [
-            pool.submit(one, document, context) for document, context in zip(documents, contexts)
-        ]
-        try:
-            while not all(future.done() for future in futures):
-                time.sleep(0.05)
-        except KeyboardInterrupt:
-            # Stop every fetch; their probes kill the processes they started.
-            for context in contexts:
-                context.cancel()
-            raise
-        return [Outcome(document, future.result()) for document, future in zip(documents, futures)]
+    threads = [
+        threading.Thread(target=one, args=(index, document, context), daemon=True)
+        for index, (document, context) in enumerate(zip(documents, contexts))
+    ]
+    for thread in threads:
+        thread.start()
+    give_up_at = time.monotonic() + FETCH_DEADLINE + _GRACE
+    try:
+        while any(thread.is_alive() for thread in threads) and time.monotonic() < give_up_at:
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        # Stop every fetch; their probes kill the processes they started.
+        for context in contexts:
+            context.cancel()
+        raise
+    for context in contexts:
+        context.cancel()
+    outcomes: List[Outcome] = []
+    for index, document in enumerate(documents):
+        result = results.get(index)
+        if result is None:
+            result = UsageError(f"{document.name} did not finish its usage check within {int(FETCH_DEADLINE)}s.")
+        outcomes.append(Outcome(document, result))
+    return outcomes
 
 
 def _parse_arguments(argv: Optional[Sequence[str]]) -> argparse.Namespace:

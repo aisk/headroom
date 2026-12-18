@@ -9,7 +9,7 @@ import time
 from typing import AbstractSet, Callable, Dict, List, Optional
 
 from . import jsonvalue, regex, timefmt
-from .interpreter import MAX_ITEMS, Builtin, Call
+from .interpreter import MAX_ITEMS, Builtin, Call, check_items, check_scalars
 from .values import (
     ScriptError,
     ScriptFunction,
@@ -186,19 +186,28 @@ def _sort_by(call: Call) -> Value:
     return [items[i] for i in order]
 
 
+# Results are measured before they are built, so a size limit is hit before the memory is spent (SPEC §7).
+
+
 def _concat(call: Call) -> Value:
+    lists = [call.list(index) for index in range(len(call.args))]
+    check_items(sum(len(items) for items in lists))
     result: List[Value] = []
-    for index in range(len(call.args)):
-        result.extend(call.list(index))
+    for items in lists:
+        result.extend(items)
     return result
 
 
 def _flatten(call: Call) -> Value:
-    result: List[Value] = []
+    lists: List[List[Value]] = []
     for item in call.list(0):
         if not isinstance(item, list):
             raise ScriptError.script("<flatten> needs a list of lists")
-        result.extend(item)
+        lists.append(item)
+    check_items(sum(len(items) for items in lists))
+    result: List[Value] = []
+    for items in lists:
+        result.extend(items)
     return result
 
 
@@ -319,8 +328,14 @@ def _split(call: Call) -> Value:
     return list(call.string(0).split(separator))
 
 
+def _joined(parts: List[str], separator: str = "") -> str:
+    check_scalars(sum(len(part) for part in parts) + len(separator) * max(len(parts) - 1, 0))
+    return separator.join(parts)
+
+
 def _join(call: Call) -> Value:
-    return call.string(1).join(text_form(item) for item in call.list(0))
+    separator = call.string(1)
+    return _joined([text_form(item) for item in call.list(0)], separator)
 
 
 def _to_fixed(call: Call) -> Value:
@@ -345,7 +360,7 @@ def _to_number(call: Call) -> Value:
 
 
 def _strings(t: Table) -> None:
-    _define(t, "str", 0, None, lambda c: "".join(text_form(arg) for arg in c.args))
+    _define(t, "str", 0, None, lambda c: _joined([text_form(arg) for arg in c.args]))
     _define(t, "contains", 2, 2, _contains, _IGNORE_CASE)
     _define(t, "starts-with", 2, 2, _starts_with, _IGNORE_CASE)
     _define(t, "ends-with", 2, 2, _ends_with, _IGNORE_CASE)
@@ -393,8 +408,13 @@ def _scan(call: Call) -> Value:
 
 def _replace(call: Call) -> Value:
     compiled = _compile(call)
+    text = call.string(0)
     replacement = call.string(1)
-    return compiled.regex.sub(lambda _: replacement, call.string(0))
+    size = len(text)
+    for found in compiled.regex.finditer(text):
+        size += len(replacement) - (found.end() - found.start())
+    check_scalars(size)
+    return compiled.regex.sub(lambda _: replacement, text)
 
 
 def _regex(t: Table) -> None:

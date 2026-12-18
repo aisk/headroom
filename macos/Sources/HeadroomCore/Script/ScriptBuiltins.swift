@@ -156,20 +156,19 @@ enum ScriptBuiltins {
             return .map(result)
         }
         define(&t, "append", 2, 2) { .list(try $0.list(0) + [$0.args[1]]) }
+        // Results are measured before they are built, so a size limit is hit before the memory is spent (SPEC §7).
         define(&t, "concat", 0, nil) { call in
-            var result = [Value]()
-            for index in call.args.indices {
-                result += try call.list(index)
-            }
-            return .list(result)
+            let lists = try call.args.indices.map { try call.list($0) }
+            try ScriptLimits.checkItems(lists.reduce(0) { $0 + $1.count })
+            return .list(Array(lists.joined()))
         }
         define(&t, "flatten", 1, 1) { call in
-            var result = [Value]()
-            for item in try call.list(0) {
+            let lists = try call.list(0).map { item -> [Value] in
                 guard case .list(let inner) = item else { throw ScriptError.script("<flatten> needs a list of lists") }
-                result += inner
+                return inner
             }
-            return .list(result)
+            try ScriptLimits.checkItems(lists.reduce(0) { $0 + $1.count })
+            return .list(Array(lists.joined()))
         }
         define(&t, "range", 1, 1) { call in
             let count = try call.integer(0)
@@ -318,7 +317,7 @@ enum ScriptBuiltins {
 
     private static func strings(_ t: inout [String: ScriptBuiltin]) {
         define(&t, "str", 0, nil) { call in
-            .string(try call.args.map { try $0.textForm() }.joined())
+            .string(try ScriptLimits.joined(try call.args.map { try $0.textForm() }))
         }
         define(&t, "contains", 2, 2, attributes: ["ignore-case"]) { call in
             let index = ScriptText.indexOf(
@@ -361,7 +360,7 @@ enum ScriptBuiltins {
             return .list(parts)
         }
         define(&t, "join", 2, 2) { call in
-            .string(try call.list(0).map { try $0.textForm() }.joined(separator: try call.string(1)))
+            .string(try ScriptLimits.joined(try call.list(0).map { try $0.textForm() }, separator: try call.string(1)))
         }
         define(&t, "strip-ansi", 1, 1) { call in
             let text = try call.string(0)
@@ -469,34 +468,82 @@ enum ScriptBuiltins {
         return .map(map)
     }
 
+    static let regexTimeLimit: TimeInterval = 2
+
+    /// The matches of the pattern in `text` (only the first when `first`), stopping the search after
+    /// `regexTimeLimit` seconds or when the task is cancelled (SPEC §5.4).
+    private static func matches(
+        _ compiled: CompiledRegex, in text: String, first: Bool, _ call: ScriptCall
+    ) throws -> [NSTextCheckingResult] {
+        var found = [NSTextCheckingResult]()
+        var timedOut = false, cancelled = false
+        let start = Date()
+        compiled.regex.enumerateMatches(
+            in: text, options: [.reportProgress], range: NSRange(text.startIndex..., in: text)
+        ) { match, _, stop in
+            if let match {
+                found.append(match)
+                if first { stop.pointee = true }
+            }
+            if Date().timeIntervalSince(start) > regexTimeLimit {
+                timedOut = true
+                stop.pointee = true
+            } else if Task.isCancelled {
+                cancelled = true
+                stop.pointee = true
+            }
+        }
+        if cancelled { throw CancellationError() }
+        if timedOut {
+            throw ScriptError.script("<\(call.element.name)> took more than \(Int(regexTimeLimit)) seconds")
+        }
+        return found
+    }
+
     private static func regex(_ t: inout [String: ScriptBuiltin]) {
         let options: Set<String> = ["pattern", "ignore-case", "multiline", "dotall"]
         define(&t, "test", 1, 1, attributes: options) { call in
             let compiled = try compile(call)
-            let text = try call.string(0)
-            return .bool(compiled.regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil)
+            return .bool(!(try matches(compiled, in: try call.string(0), first: true, call)).isEmpty)
         }
         define(&t, "match", 1, 1, attributes: options) { call in
             let compiled = try compile(call)
             let text = try call.string(0)
-            guard let match = compiled.regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else {
-                return .null
-            }
+            guard let match = try matches(compiled, in: text, first: true, call).first else { return .null }
             return matchMap(match, compiled, in: text)
         }
         define(&t, "scan", 1, 1, attributes: options) { call in
             let compiled = try compile(call)
             let text = try call.string(0)
-            return .list(compiled.regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).map {
-                matchMap($0, compiled, in: text)
-            })
+            let found = try matches(compiled, in: text, first: false, call)
+            guard found.count <= ScriptLimits.maxItems else {
+                throw ScriptError.script("a list has more than \(ScriptLimits.maxItems) items")
+            }
+            return .list(found.map { matchMap($0, compiled, in: text) })
         }
         define(&t, "replace", 2, 2, attributes: options) { call in
             let compiled = try compile(call)
             let text = try call.string(0)
-            let template = NSRegularExpression.escapedTemplate(for: try call.string(1))
-            return .string(compiled.regex.stringByReplacingMatches(
-                in: text, range: NSRange(text.startIndex..., in: text), withTemplate: template))
+            let with = try call.string(1)
+            let found = try matches(compiled, in: text, first: false, call)
+            // Check the size before building the result (SPEC §7).
+            let removed = found.reduce(0) { total, match in
+                total + (Range(match.range, in: text).map { text[$0].unicodeScalars.count } ?? 0)
+            }
+            let size = text.unicodeScalars.count - removed + found.count * with.unicodeScalars.count
+            guard size <= ScriptLimits.maxScalars else {
+                throw ScriptError.script("a string has more than \(ScriptLimits.maxScalars) characters")
+            }
+            var result = ""
+            var position = text.startIndex
+            for match in found {
+                guard let range = Range(match.range, in: text) else { continue }
+                result += text[position..<range.lowerBound]
+                result += with
+                position = range.upperBound
+            }
+            result += text[position...]
+            return .string(result)
         }
     }
 }

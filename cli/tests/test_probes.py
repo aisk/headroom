@@ -54,6 +54,15 @@ class ProbeTests(unittest.TestCase):
             'echo "$@" > "$0.args"\n' + FAKE_RPC_SERVER.replace("ACCOUNT", account).replace("LIMITS", limits),
         )
 
+    def test_detached_helper_does_not_hold_the_output(self) -> None:
+        script = self.directory / "cli"
+        script.write_text("#!/bin/sh\nperl -MPOSIX -e 'setsid(); sleep 15' &\nsleep 1\necho hello\n")
+        script.chmod(0o755)
+        started = time.monotonic()
+        result = process.run(str(script), [], Context(), cwd=None, environment=dict(os.environ), timeout=20)
+        self.assertEqual(result, {"code": 0.0, "stdout": "hello\n", "stderr": ""})
+        self.assertLess(time.monotonic() - started, 8)
+
     def test_codex_probe_speaks_json_rpc(self) -> None:
         self.codex_server(
             account="printf 'not json\\n{\"jsonrpc\":\"2.0\",\"method\":\"noise\"}\\n'; "

@@ -1,4 +1,4 @@
-"""The probes (SPEC §8) for macOS and Linux. One session serves one fetch: it locates binaries and caches versions."""
+"""The probes (PROFILE.md §5) for macOS and Linux. One session serves one fetch: it locates binaries and caches versions."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ _VERSION = re.compile(r"([0-9]+)\.([0-9]+)(?:\.([0-9]+))?")
 
 
 def parse_version(text: Optional[str]) -> Optional[Version]:
-    """The first `major.minor[.patch]` in `text`; the patch defaults to 0."""
-    match = _VERSION.search(text) if text is not None else None
+    """The first `major.minor[.patch]` in the first 200 characters of `text`; the patch defaults to 0."""
+    match = _VERSION.search(text[:200]) if text is not None else None
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)

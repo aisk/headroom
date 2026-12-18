@@ -1,1 +1,1 @@
-"""The host functions that reach CLIs (SPEC §8)."""
+"""The host functions that reach CLIs (PROFILE.md §5)."""

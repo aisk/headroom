@@ -68,13 +68,13 @@
     </fn>
   </let>
 
-  <!-- The first major.minor[.patch] in text as x.y.z (patch defaults to 0), or null. -->
+  <!-- The first major.minor[.patch] in the first 200 characters of text as x.y.z (patch defaults to 0), or null. -->
   <let name="version">
     <fn params="text">
       <let name="found">
         <when>
           <get name="text"/>
-          <match pattern="(?&lt;major&gt;[0-9]+)\.(?&lt;minor&gt;[0-9]+)(?:\.(?&lt;patch&gt;[0-9]+))?"><get name="text"/></match>
+          <match pattern="(?&lt;major&gt;[0-9]+)\.(?&lt;minor&gt;[0-9]+)(?:\.(?&lt;patch&gt;[0-9]+))?"><slice><get name="text"/><num>0</num><num>200</num></slice></match>
         </when>
       </let>
       <when>

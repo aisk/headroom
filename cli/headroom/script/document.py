@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, AbstractSet, Dict, List, Mapping, Optional, Sequence, Union
 from xml.parsers import expat
 
@@ -65,6 +66,9 @@ class _Builder:
         self.has_cdata = False
 
     def start(self, name: str, attributes: Dict[str, str]) -> None:
+        if len(self.stack) >= MAX_NESTING:
+            line = self.parser.CurrentLineNumber
+            raise ScriptError.script(f"{self.file}:{line}: elements nest more than {MAX_NESTING} deep")
         self.flush()
         self.stack.append(Element(name, dict(attributes), self.file, self.parser.CurrentLineNumber))
 
@@ -100,8 +104,19 @@ class _Builder:
             self.stack[-1].children.append(literal)
 
 
+MAX_NESTING = 64
+_ENCODING = re.compile(rb"""^(?:\xef\xbb\xbf)?<\?xml[^>]*?\sencoding\s*=\s*["']([^"']*)["']""")
+
+
 def parse_document(data: bytes, file: str) -> Element:
-    """Parses a UTF-8 script document. Comments and processing instructions are ignored."""
+    """Parses a UTF-8 script document (SPEC §1.1). Comments and processing instructions are ignored."""
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ScriptError.script(f"{file}: documents must be UTF-8") from None
+    declared = _ENCODING.match(data)
+    if declared is not None and declared.group(1).lower() not in (b"utf-8", b"utf8"):
+        raise ScriptError.script(f"{file}: documents must be UTF-8")
     if b"<!doctype" in data.lower():
         raise ScriptError.script(f"{file}: DOCTYPE declarations are not allowed")
 

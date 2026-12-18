@@ -398,6 +398,28 @@
     <run><now/></run>
     <expect><s>2026-11-01T12:34:56Z</s></expect>
   </test>
+  <test name="parse-time stays within the years 1 to 9999">
+    <run>
+      <list>
+        <parse-time><num>253402300799</num></parse-time>
+        <parse-time><num>253402300800</num></parse-time>
+        <parse-time><num>-62135596800</num></parse-time>
+        <parse-time><num>-62135596801</num></parse-time>
+        <parse-time><num>1e18</num></parse-time>
+        <parse-time><num>-1e300</num></parse-time>
+        <parse-time><s>0001-01-01T00:00:00+00:01</s></parse-time>
+        <parse-time><num>-14826672000</num></parse-time>
+        <parse-time><s>1500-02-29</s></parse-time>
+      </list>
+    </run>
+    <!-- The proleptic Gregorian calendar throughout: 1500 is no leap year. -->
+    <expect>
+      <list>
+        <s>9999-12-31T23:59:59Z</s><null/><s>0001-01-01T00:00:00Z</s><null/><null/><null/><null/>
+        <s>1500-03-01T00:00:00Z</s><null/>
+      </list>
+    </expect>
+  </test>
   <test name="parse-time">
     <run>
       <list>

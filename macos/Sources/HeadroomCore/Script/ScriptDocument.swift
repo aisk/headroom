@@ -45,13 +45,26 @@ final class ScriptDocumentParser: NSObject, XMLParserDelegate {
     private var pendingHasData = false
     private var pendingHasCDATA = false
     private weak var parser: XMLParser?
+    private var failure: ScriptError?
+
+    static let maxNesting = 64
+    private static let encodingDeclaration = try! NSRegularExpression(
+        pattern: #"^\x{FEFF}?<\?xml[^>]*?\sencoding\s*=\s*["']([^"']*)["']"#)
 
     private init(file: String) {
         self.file = file
     }
 
     static func parse(_ data: Data, file: String) throws -> ScriptElement {
-        let text = String(decoding: data, as: UTF8.self)
+        // Documents are UTF-8 (SPEC §1.1); checking that first also keeps the DOCTYPE check below honest.
+        guard let text = String(data: data, encoding: .utf8) else {
+            throw ScriptError.script("\(file): documents must be UTF-8")
+        }
+        if let declared = encodingDeclaration.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+           let range = Range(declared.range(at: 1), in: text),
+           !["utf-8", "utf8"].contains(text[range].lowercased()) {
+            throw ScriptError.script("\(file): documents must be UTF-8")
+        }
         if text.range(of: "<!DOCTYPE", options: .caseInsensitive) != nil {
             throw ScriptError.script("\(file): DOCTYPE declarations are not allowed")
         }
@@ -63,7 +76,9 @@ final class ScriptDocumentParser: NSObject, XMLParserDelegate {
         let delegate = ScriptDocumentParser(file: file)
         delegate.parser = parser
         parser.delegate = delegate
-        guard parser.parse(), let root = delegate.root else {
+        let parsed = parser.parse()
+        if let failure = delegate.failure { throw failure }
+        guard parsed, let root = delegate.root else {
             let reason = parser.parserError.map { ($0 as NSError).localizedDescription } ?? "invalid XML"
             throw ScriptError.script("\(file):\(parser.lineNumber): \(reason)")
         }
@@ -74,11 +89,18 @@ final class ScriptDocumentParser: NSObject, XMLParserDelegate {
         _ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
         qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]
     ) {
+        guard failure == nil else { return }
+        if stack.count >= Self.maxNesting {
+            failure = ScriptError.script("\(file):\(parser.lineNumber): elements nest more than \(Self.maxNesting) deep")
+            parser.abortParsing()
+            return
+        }
         flushText()
         stack.append(ScriptElement(name: elementName, attributes: attributeDict, file: file, line: parser.lineNumber))
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
+        guard failure == nil else { return }
         flushText()
         let element = stack.removeLast()
         if let parent = stack.last {

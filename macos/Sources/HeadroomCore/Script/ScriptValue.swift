@@ -282,31 +282,40 @@ enum ScriptText {
     }
 
     /// Index of the first occurrence of `needle` in `haystack` at or after `start`, in scalars.
+    /// Knuth–Morris–Pratt, so the time is linear in both lengths.
     static func indexOf(
         _ needle: [Unicode.Scalar], in haystack: [Unicode.Scalar], from start: Int = 0, ignoreCase: Bool = false
     ) -> Int? {
-        guard needle.count <= haystack.count else { return needle.isEmpty ? 0 : nil }
         let fold: (Unicode.Scalar) -> Unicode.Scalar = ignoreCase ? asciiLower : { $0 }
-        var i = start
-        while i + needle.count <= haystack.count {
-            var matched = true
-            for j in 0..<needle.count where fold(haystack[i + j]) != fold(needle[j]) {
-                matched = false
-                break
+        let pattern = needle.map(fold)
+        guard !pattern.isEmpty else { return start <= haystack.count ? start : nil }
+        var failure = [Int](repeating: 0, count: pattern.count)
+        var k = 0
+        for i in pattern.indices.dropFirst() {
+            while k > 0 && pattern[i] != pattern[k] { k = failure[k - 1] }
+            if pattern[i] == pattern[k] { k += 1 }
+            failure[i] = k
+        }
+        k = 0
+        var i = max(start, 0)
+        while i < haystack.count {
+            let scalar = fold(haystack[i])
+            while k > 0 && scalar != pattern[k] { k = failure[k - 1] }
+            if scalar == pattern[k] {
+                k += 1
+                if k == pattern.count { return i - k + 1 }
             }
-            if matched { return i }
             i += 1
         }
         return nil
     }
 
     static func lastIndexOf(_ needle: [Unicode.Scalar], in haystack: [Unicode.Scalar]) -> Int? {
-        guard needle.count <= haystack.count else { return nil }
-        var i = haystack.count - needle.count
-        while i >= 0 {
-            if Array(haystack[i..<(i + needle.count)]) == needle { return i }
-            i -= 1
+        guard needle.count <= haystack.count,
+              let index = indexOf(Array(needle.reversed()), in: Array(haystack.reversed()))
+        else {
+            return nil
         }
-        return nil
+        return haystack.count - needle.count - index
     }
 }

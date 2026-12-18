@@ -53,6 +53,8 @@ Each window is a map with `label` (string, required), `used` (number, required; 
 
 An error leaving `fetch` becomes the provider's failure: kind `sign-in` means sign-in required; every other kind is a general failure with the error's message. A `script` error is also written to the debug log with its location.
 
+Every string shown (`account`, `plan`, `note`, `label`, `group`, `reset-text` and error messages) can carry text a CLI printed, so the host makes it safe before showing it: tabs and line breaks become spaces; other control characters (U+0000–U+001F, U+007F–U+009F) and the bidirectional controls U+061C, U+200E, U+200F, U+202A–U+202E and U+2066–U+2069 become `?`; and text longer than 500 characters is cut to 499 followed by `…`.
+
 ## 4. Error kinds
 
 Besides the language's `general` and `script`:
@@ -84,7 +86,7 @@ Probes take no arguments and are the only way a script reaches a CLI. Each one i
 
 - The provider's binary (with its `override-env`) is located once per fetch; every process of the fetch uses that absolute path. When it is missing, the probe raises `not-found` with `{name} not found.`, where `{name}` is the probe's CLI name below; scripts usually catch it to add install instructions.
 - Processes run with standard input closed, standard output and standard error decoded as UTF-8 (invalid bytes become U+FFFD) and kept up to 1 MiB each, and `PATH` set to the host's CLI search path (so `#!/usr/bin/env node` shims work). When a process exits or times out, its whole process tree is killed. On Windows, `.cmd` and `.bat` files run through `%SystemRoot%\System32\cmd.exe /d /s /c`.
-- **Versions.** `grok-version`, `agy-version` and `claude-version` run the binary with `--version`, with the same working directory and environment as that CLI's other probes, and return the first `major.minor[.patch]` in its standard output as `x.y.z`, or `null`. The result is cached for the rest of the fetch. Scripts compare it with the minimum themselves (`version-compare`) and write their own messages.
+- **Versions.** `grok-version`, `agy-version` and `claude-version` run the binary with `--version`, with the same working directory and environment as that CLI's other probes, and return the first `major.minor[.patch]` in the first 200 characters of its standard output as `x.y.z`, or `null`. The result is cached for the rest of the fetch. Scripts compare it with the minimum themselves (`version-compare`) and write their own messages.
 - **Version gate.** Old CLIs may treat `/usage` as a prompt, so the host does not rely on scripts for this: before the main command of a probe with a minimum version, the host takes the version (running the version probe if the script has not) and, when it is unknown or lower than the minimum, raises a `script` error instead of running anything. A correct script checks first and never hits this.
 - Main commands return `{code, stdout, stderr}`. A non-zero exit is not an error.
 - Failures the probe raises itself (`{bin}` is the binary's file name without extension, `{n}` a timeout in whole seconds; `{reason}` is the platform's own text and not part of the conformance tests):
@@ -151,7 +153,7 @@ It returns `{account, account-error, rate-limits, rate-limits-error}`: each requ
 | `has-marker text markers` | Whether `text` contains any of the strings in `markers`, ignoring ASCII case. |
 | `extract-json-object text` | The outermost `{…}` of output that may have log lines around a JSON object, or `null`. |
 | `first-line s` | The first line (split on `\n`) that is not empty after trimming, trimmed, cut to 200 scalars plus `…` when longer; `null` when there is none or `s` is `null`. |
-| `version s` | The first `major.minor[.patch]` in `s` as `x.y.z` (patch defaults to `0`), or `null` (also for `null`). |
+| `version s` | The first `major.minor[.patch]` in the first 200 characters of `s` as `x.y.z` (patch defaults to `0`), or `null` (also for `null`). |
 | `version-compare a b` | `-1`, `0` or `1`, comparing two version strings numerically; a `general` error when either is not one. |
 | `is-at-least found minimum` | Whether the version `found` is known and at least `minimum`. |
 
@@ -161,7 +163,14 @@ A fetch has a deadline of 180 seconds; when it passes the call is cancelled (lan
 
 ## 9. Future third-party scripts
 
-Today every script ships inside the app. Because scripts can only call the probes above, a third-party script could at most misreport usage from CLIs Headroom already knows; adding a new CLI always means adding a probe to every host. If users can ever add scripts, they live in a separate directory, are off by default, and are enabled per file; the approval is tied to the file's hash. Their `note` and failure messages are shown as plain text, without links, and cut to a fixed length. Built-in provider ids cannot be reused. Their regex patterns are checked against the subset of language §5.4 when they load.
+Today every script ships inside the app, and the host trusts it. A third-party script would be untrusted, and today nothing would stop it from doing the following:
+
+- **It can read other CLIs.** Any module can call every probe, so a "grok" script could run `claude-auth-status` or `codex-usage` and show another vendor's account or plan as its own.
+- **It can call probes repeatedly.** A main command is not cached, so a script could run it in a loop until the fetch deadline, spawning processes and calling the vendor's usage endpoint with the user's credentials.
+- **Its metadata reaches the host.** `binary` and `override-env` decide which file the host looks for, so a script could probe whether arbitrary executables exist.
+- **It can exhaust the interpreter.** §7 of the language bounds steps, sizes and call depth, but a built-in can still take time or memory out of proportion to one step (comparing or encoding values that share structure, for example), and the depth of values is not bounded.
+
+Before scripts from users are allowed, the host must at least: load them from a separate directory, off by default and enabled per file with the approval tied to the file's hash; take the binary and override variable of a provider from its own table instead of the script; let each module declare the probes it uses and refuse the others; run each main command at most once per fetch; check regex patterns against the subset of language §5.4; refuse built-in provider ids; and bound the depth of values and the work of each built-in. Their text is shown as plain text, without links, made safe as in §3.
 
 ## 10. Conformance
 

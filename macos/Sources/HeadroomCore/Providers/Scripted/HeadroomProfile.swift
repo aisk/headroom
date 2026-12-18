@@ -10,6 +10,29 @@ enum HeadroomProfile {
         "claude-version", "claude-auth-status", "claude-usage", "codex-usage",
     ]
 
+    static let maxText = 500
+
+    /// Text from a CLI made safe to show: tabs and line breaks become spaces, other control characters and
+    /// bidirectional controls become `?`, and it is cut to `maxText` characters (PROFILE.md §3).
+    static func displayText(_ text: String) -> String {
+        var scalars = String.UnicodeScalarView()
+        var count = 0
+        for scalar in text.unicodeScalars {
+            if count == maxText {
+                scalars.removeLast()
+                scalars.append("…")
+                break
+            }
+            switch scalar.value {
+            case 0x09, 0x0A, 0x0D: scalars.append(" ")
+            case 0x00...0x1F, 0x7F...0x9F, 0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069: scalars.append("?")
+            default: scalars.append(scalar)
+            }
+            count += 1
+        }
+        return String(scalars)
+    }
+
     /// An engine with the profile's host functions and its prelude.
     static func makeEngine(prelude: Data) async throws -> ScriptEngine {
         let engine = ScriptEngine(profile: name)
@@ -82,36 +105,85 @@ public final class ScriptProviderDocument: @unchecked Sendable {
     func fetchSnapshot(context: ScriptContext) async throws -> UsageSnapshot {
         let value: Value
         do {
-            value = try await withDeadline(HeadroomProfile.fetchDeadline) { try await self.evaluate(context: context) }
+            value = try await withDeadline(HeadroomProfile.fetchDeadline) { [self] in
+                ValueBox(value: try await self.evaluate(context: context))
+            }
         } catch let error as ScriptError {
+            #if DEBUG
             if error.kind == "script" {
                 FileHandle.standardError.write(Data("[script] \(error.message)\n".utf8))
             }
-            throw UsageProviderError(error.message, kind: error.kind == "sign-in" ? .signInRequired : .general)
+            #endif
+            throw UsageProviderError(
+                HeadroomProfile.displayText(error.message), kind: error.kind == "sign-in" ? .signInRequired : .general)
         }
         do {
             return try ScriptResult.snapshot(value, fetchedAt: context.now())
         } catch let error as ScriptError {
+            #if DEBUG
             FileHandle.standardError.write(Data("[script] \(module.file): \(error.message)\n".utf8))
-            throw UsageProviderError(error.message)
+            #endif
+            throw UsageProviderError(HeadroomProfile.displayText(error.message))
         }
     }
 
-    private func withDeadline(_ seconds: TimeInterval, _ body: @escaping () async throws -> Value) async throws -> Value {
-        let box = try await withThrowingTaskGroup(of: ValueBox?.self) { group in
-            group.addTask { ValueBox(value: try await body()) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                return nil
+    /// Runs `body` and gives up after `seconds`. It does not wait for `body` to notice the cancellation, so
+    /// a host function or match that ignores it cannot hold the fetch past its deadline.
+    private func withDeadline(_ seconds: TimeInterval, _ body: @escaping @Sendable () async throws -> ValueBox) async throws -> Value {
+        let work = Task { try await body() }
+        let gate = ResumeOnce()
+        let box: ValueBox = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                gate.set(continuation)
+                Task {
+                    do { gate.resume(.success(try await work.value)) } catch { gate.resume(.failure(error)) }
+                }
+                Task {
+                    try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                    work.cancel()
+                    gate.resume(.failure(UsageProviderError("\(self.name) did not finish its usage check within \(Int(seconds))s.")))
+                }
             }
-            let first = try await group.next()!
-            group.cancelAll()
-            return first
-        }
-        guard let box else {
-            throw UsageProviderError("\(name) did not finish its usage check within \(Int(seconds))s.")
+        } onCancel: {
+            work.cancel()
+            gate.resume(.failure(CancellationError()))
         }
         return box.value
+    }
+}
+
+/// Resumes a continuation once, whichever of the racing tasks gets there first.
+private final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<ValueBox, Error>?
+    private var pending: Result<ValueBox, Error>?
+    private var done = false
+
+    func set(_ continuation: CheckedContinuation<ValueBox, Error>) {
+        lock.lock()
+        if let pending {
+            done = true
+            lock.unlock()
+            continuation.resume(with: pending)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func resume(_ result: Result<ValueBox, Error>) {
+        lock.lock()
+        guard !done else { lock.unlock(); return }
+        guard let continuation else {
+            // Cancelled before the continuation existed: resume it as soon as it does.
+            if pending == nil { pending = result }
+            lock.unlock()
+            return
+        }
+        done = true
+        self.continuation = nil
+        lock.unlock()
+        continuation.resume(with: result)
     }
 }
 
@@ -159,7 +231,7 @@ enum ScriptResult {
             resetsAt = date
         }
         return UsageWindow(
-            group: try optionalString(map, "group"), label: label, usedPercent: min(max(used, 0), 100),
+            group: try optionalString(map, "group"), label: HeadroomProfile.displayText(label), usedPercent: min(max(used, 0), 100),
             resetsAt: resetsAt, resetDescription: try optionalString(map, "reset-text"))
     }
 
@@ -172,7 +244,7 @@ enum ScriptResult {
     private static func optionalString(_ map: ScriptMap, _ key: String) throws -> String? {
         switch map[key] {
         case nil, .null?: return nil
-        case .string(let value)?: return value
+        case .string(let value)?: return HeadroomProfile.displayText(value)
         case let other?: throw ScriptError.script("\(key) must be a string or null, not \(other.typeName)")
         }
     }

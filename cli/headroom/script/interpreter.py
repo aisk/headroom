@@ -158,6 +158,18 @@ def check_size(value: Value) -> Value:
     return value
 
 
+def check_items(count: int) -> None:
+    """Checks a list's length before it is built."""
+    if count > MAX_ITEMS:
+        raise ScriptError.script(f"a list has more than {MAX_ITEMS} items")
+
+
+def check_scalars(count: int) -> None:
+    """Checks a string's length before it is built."""
+    if count > MAX_SCALARS:
+        raise ScriptError.script(f"a string has more than {MAX_SCALARS} characters")
+
+
 def step(value: Value, key: str) -> Value:
     """One `<get path>` step: anything that does not resolve is null."""
     if isinstance(value, dict):
