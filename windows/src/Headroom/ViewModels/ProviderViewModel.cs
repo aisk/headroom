@@ -31,7 +31,7 @@ public sealed partial class UsageWindowViewModel(UsageWindow window) : Observabl
     }
 
     public void RefreshTexts(DateTimeOffset now) =>
-        ResetText = Formatting.ResetText(Window.ResetsAt, Window.ResetDescription, now);
+        ResetText = UsageFormatting.ResetText(Window.ResetsAt, Window.ResetDescription, now);
 }
 
 public sealed partial class ProviderViewModel(ProviderState state) : ObservableObject
@@ -146,7 +146,7 @@ public sealed partial class ProviderViewModel(ProviderState state) : ObservableO
         }
         else if (snapshot is not null)
         {
-            parts.Add(Formatting.Updated(snapshot.FetchedAt, now));
+            parts.Add(UsageFormatting.Updated(snapshot.FetchedAt, now));
         }
 
         Subtitle = string.Join(" · ", parts);

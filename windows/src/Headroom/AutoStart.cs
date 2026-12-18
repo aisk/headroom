@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using Microsoft.Windows.AppLifecycle;
 using StartupTask = Windows.ApplicationModel.StartupTask;
@@ -109,9 +108,6 @@ internal static class AutoStart
     {
         const int AppModelErrorNoPackage = 15700;
         var length = 0u;
-        return GetCurrentPackageFullName(ref length, null) != AppModelErrorNoPackage;
+        return Interop.NativeMethods.GetCurrentPackageFullName(ref length, null) != AppModelErrorNoPackage;
     }
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, char[]? packageFullName);
 }

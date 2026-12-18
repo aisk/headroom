@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Headroom Script interpreter (lang/SPEC.md). It knows nothing about Headroom's providers or Windows,
+       so it targets plain .NET. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Headroom.Core.Tests" />
+  </ItemGroup>
+
+</Project>

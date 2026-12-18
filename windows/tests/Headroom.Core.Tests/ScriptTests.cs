@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Text;
-using Headroom.Core.Providers.Scripted;
-using Headroom.Core.Script;
+using Headroom.Core.Probes;
+using Headroom.Core.Profile;
+using Headroom.Script;
 
 namespace Headroom.Core.Tests;
 
@@ -155,7 +156,7 @@ public class ScriptTests
     }
 
     [Fact]
-    public void ProbeVersionsMatchThePrelude()
+    public void ParseVersionReadsLikeThePrelude()
     {
         Assert.Equal((2L, 1L, 0L), WindowsProbeSession.ParseVersion("claude 2.1 (Claude Code)"));
         Assert.Equal((7L, 2L, 3L), WindowsProbeSession.ParseVersion("v007.02.3-beta"));
@@ -167,13 +168,4 @@ public class ScriptTests
     public void ClaudeProjectNameMatchesClaudeCode() =>
         Assert.Equal("C--Users-me-AppData-Local-Headroom-ClaudeProbe",
             WindowsProbeSession.ClaudeProjectName(@"C:\Users\me\AppData\Local\Headroom\ClaudeProbe"));
-
-    [Fact]
-    public void BundledScriptsLoad()
-    {
-        foreach (var id in new[] { "antigravity", "claude", "codex", "grok" })
-        {
-            Assert.Equal(id, ScriptCatalog.LoadBundled(id).Id);
-        }
-    }
 }

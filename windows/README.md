@@ -26,9 +26,14 @@ dotnet msbuild src/Headroom -restore -p:Configuration=Release -p:Platform=x64 -p
 
 ## Project layout
 
-- `src/Headroom.Core`: CLI discovery and usage providers (no UI). `Script` is the [Headroom Script](../lang) interpreter and `Providers/Scripted` runs the provider scripts of [`core/`](../core), which are embedded in the assembly, with the Windows probes.
+- `src/Headroom.Script`: the [Headroom Script](../lang) interpreter. Plain .NET, with no knowledge of providers or Windows.
+- `src/Headroom.Core`: everything below the UI.
+  - `Profile`: the Headroom profile ([`core/PROFILE.md`](../core/PROFILE.md)): provider modules, results, reset descriptions.
+  - `Probes` and `Cli`: the Windows host functions: finding CLIs, running them, the Codex JSON-RPC client.
+  - `Providers`: the provider scripts of [`core/`](../core), embedded in the assembly, run with the Windows probes.
+  - `Usage` and `Settings`: refreshing, the usage model, and the user's settings.
 - `src/Headroom`: the WinUI 3 app: tray icon, flyout panel, view models.
-- `tests/Headroom.Core.Tests`: the shared conformance tests of `lang/` and `core/`, and tests of the interpreter, probes, settings and refresh behavior.
+- `tests/Headroom.Core.Tests`: the shared conformance tests of `lang/` and `core/`; checks that the host's tables agree with the profile, the scripts and the schema; and tests of processes, settings and refresh behavior.
 
 ## License
 

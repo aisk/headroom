@@ -1,14 +1,23 @@
 using System.Diagnostics;
 using Headroom.Core.Cli;
-using Headroom.Core.Script;
+using Headroom.Core.Probes;
+using Headroom.Core.Profile;
 using Headroom.Core.Usage;
+using Headroom.Script;
 
-namespace Headroom.Core.Providers.Scripted;
+namespace Headroom.Core.Providers;
 
 /// <summary>A usage provider implemented by a provider script and the Windows probes.</summary>
-public sealed class ScriptUsageProvider(ScriptProviderDocument document) : IUsageProvider
+public sealed class ScriptUsageProvider(ProviderModule document) : IUsageProvider
 {
-    public ScriptProviderDocument Document { get; } = document;
+    /// <summary>
+    /// After the deadline, how long a cancelled script gets to stop (its probes kill their processes and clean
+    /// up) before the fetch fails anyway. Waiting keeps the next refresh from running next to it; a probe stuck
+    /// where it cannot notice is left behind once this passes.
+    /// </summary>
+    internal static readonly TimeSpan StopGrace = TimeSpan.FromSeconds(10);
+
+    public ProviderModule Document { get; } = document;
 
     public string Id => Document.Id;
 
@@ -56,8 +65,16 @@ public sealed class ScriptUsageProvider(ScriptProviderDocument document) : IUsag
                 // The script finished just now and its session is already closed.
             }
 
-            throw new UsageProviderException(
-                $"{DisplayName} did not finish its usage check within {HeadroomProfile.FetchDeadline.TotalSeconds:0}s.");
+            try
+            {
+                await work.WaitAsync(StopGrace, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // Stopped by the cancellation, failed, or still running after the grace period.
+            }
+
+            throw new UsageProviderException(HeadroomProfile.DeadlineMessage(DisplayName));
         }
         catch (ScriptError error)
         {
@@ -70,10 +87,16 @@ public sealed class ScriptUsageProvider(ScriptProviderDocument document) : IUsag
                 HeadroomProfile.DisplayText(error.Message),
                 error.Kind == "sign-in" ? UsageErrorKind.SignInRequired : UsageErrorKind.General);
         }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A bug in the interpreter or a probe; its message may carry CLI output, so it is not shown.
+            Debug.WriteLine($"[{Id}] {ex}");
+            throw new UsageProviderException($"{DisplayName} failed unexpectedly: {ex.GetType().Name}.");
+        }
 
         try
         {
-            return ScriptResult.Snapshot(value, context.Now());
+            return FetchResult.Snapshot(value, context.Now());
         }
         catch (ScriptError error)
         {
@@ -81,48 +104,4 @@ public sealed class ScriptUsageProvider(ScriptProviderDocument document) : IUsag
             throw new UsageProviderException(HeadroomProfile.DisplayText(error.Message));
         }
     }
-}
-
-/// <summary>Finds and loads the bundled scripts (PROFILE.md §1).</summary>
-public static class ScriptCatalog
-{
-    private const string ResourcePrefix = "core/";
-
-    /// <summary>
-    /// Reads a core file (<c>prelude.xml</c>, <c>providers/grok.xml</c>). Release builds read only the resources
-    /// embedded in this assembly; debug builds honour <c>HEADROOM_CORE_DIR</c> first.
-    /// </summary>
-    public static byte[] ReadBundled(string path)
-    {
-#if DEBUG
-        var directory = Environment.GetEnvironmentVariable("HEADROOM_CORE_DIR");
-        if (!string.IsNullOrEmpty(directory))
-        {
-            return File.ReadAllBytes(Path.Combine(directory, path));
-        }
-#endif
-        using var stream = typeof(ScriptCatalog).Assembly.GetManifestResourceStream(ResourcePrefix + path)
-            ?? throw new FileNotFoundException($"The script {path} is missing from the app.");
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
-    }
-
-    /// <summary>Loads the prelude and the named provider scripts with <paramref name="read"/>.</summary>
-    public static IReadOnlyList<ScriptUsageProvider> LoadProviders(IEnumerable<string> ids, Func<string, byte[]> read)
-    {
-        var engine = HeadroomProfile.CreateEngine(read("prelude.xml"));
-        return ids.Select(id =>
-        {
-            var file = $"{id}.xml";
-            var module = engine.Load(read($"providers/{file}"), file);
-            return new ScriptUsageProvider(new ScriptProviderDocument(module));
-        }).ToList();
-    }
-
-    /// <summary>
-    /// A provider implemented by a bundled script. Loading only parses the scripts and evaluates their module
-    /// scopes (no processes), so this takes milliseconds.
-    /// </summary>
-    public static ScriptUsageProvider LoadBundled(string id) => LoadProviders([id], ReadBundled)[0];
 }

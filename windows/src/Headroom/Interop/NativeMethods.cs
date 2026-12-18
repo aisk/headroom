@@ -119,6 +119,9 @@ internal static class NativeMethods
         public uint biClrImportant;
     }
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetCurrentPackageFullName(ref uint packageFullNameLength, char[]? packageFullName);
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern ushort RegisterClassExW(ref WNDCLASSEXW wndClass);
 

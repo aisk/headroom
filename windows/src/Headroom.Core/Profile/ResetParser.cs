@@ -1,15 +1,15 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using Headroom.Core.Script;
+using Headroom.Script;
 
-namespace Headroom.Core.Providers.Scripted;
+namespace Headroom.Core.Profile;
 
 /// <summary>
 /// Reads human reset descriptions such as "resets Nov 5, 7pm (Asia/Tokyo)" with the clock and local time zone
 /// of the script's context (PROFILE.md §6).
 /// </summary>
-public static partial class ScriptResetParser
+public static partial class ResetParser
 {
     private static readonly string[] MonthsShort = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 

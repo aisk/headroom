@@ -1,25 +1,12 @@
-using Headroom.Core.Providers.Scripted;
-using Headroom.Core.Script;
+using Headroom.Core.Profile;
+using Headroom.Script;
 
 namespace Headroom.Core.Tests;
 
 /// <summary>Runs the shared conformance tests in <c>lang/conformance</c> and <c>core/conformance</c> (see their READMEs).</summary>
 public class ConformanceTests
 {
-    private static readonly string Repository = FindRepository();
-
-    private static string FindRepository()
-    {
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
-        {
-            if (Directory.Exists(Path.Combine(directory.FullName, "lang", "conformance")))
-            {
-                return directory.FullName;
-            }
-        }
-
-        throw new DirectoryNotFoundException("The repository root (with lang/conformance) was not found.");
-    }
+    private static readonly string Repository = TestRepository.Root;
 
     private static IEnumerable<string> Files(string folder) =>
         Directory.GetFiles(folder, "*.xml").Order(StringComparer.Ordinal);
@@ -48,7 +35,7 @@ public class ConformanceTests
     public async Task HeadroomProfile()
     {
         var core = Path.Combine(Repository, "core");
-        var engine = Providers.Scripted.HeadroomProfile.CreateEngine(File.ReadAllBytes(Path.Combine(core, "prelude.xml")));
+        var engine = Profile.HeadroomProfile.CreateEngine(File.ReadAllBytes(Path.Combine(core, "prelude.xml")));
         var failures = new List<string>();
         var count = 0;
         foreach (var file in Files(Path.Combine(core, "conformance")))
@@ -64,7 +51,7 @@ public class ConformanceTests
             Assert.Equal("fetch", root.Attribute("entry"));
             var scriptFile = $"{root.Attribute("module")}.xml";
             var module = engine.Load(File.ReadAllBytes(Path.Combine(core, "providers", scriptFile)), scriptFile);
-            var document = new ScriptProviderDocument(module);
+            var document = new ProviderModule(module);
 
             foreach (var test in root.ElementChildren)
             {
@@ -82,7 +69,7 @@ public class ConformanceTests
                 try
                 {
                     var value = await document.EvaluateAsync(context);
-                    ScriptResult.Snapshot(value, context.Now());
+                    FetchResult.Snapshot(value, context.Now());
                     outcome = new Outcome(value, null);
                 }
                 catch (ScriptError error)

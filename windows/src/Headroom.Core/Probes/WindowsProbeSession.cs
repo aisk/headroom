@@ -1,14 +1,9 @@
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading.Channels;
 using Headroom.Core.Cli;
-using Headroom.Core.Script;
-using Headroom.Core.Usage;
+using Headroom.Script;
 
-namespace Headroom.Core.Providers.Scripted;
+namespace Headroom.Core.Probes;
 
 /// <summary>
 /// The Windows probes (PROFILE.md §5). One session serves one fetch: it locates binaries and caches versions.
@@ -16,12 +11,24 @@ namespace Headroom.Core.Providers.Scripted;
 /// </summary>
 public sealed partial class WindowsProbeSession(CancellationToken cancellationToken)
 {
-    private sealed record Cli(string Binary, string? OverrideVariable, string Name, (long Major, long Minor, long Patch)? Minimum, TimeSpan VersionTimeout);
+    internal sealed record Cli(string Binary, string? OverrideVariable, string Name, (long Major, long Minor, long Patch)? Minimum, TimeSpan VersionTimeout);
 
     private static readonly Cli Grok = new("grok", null, "Grok CLI", (2, 0, 0), TimeSpan.FromSeconds(15));
     private static readonly Cli Agy = new("agy", "ANTIGRAVITY_CLI_PATH", "agy CLI", (1, 1, 11), TimeSpan.FromSeconds(10));
     private static readonly Cli Claude = new("claude", null, "Claude Code", (2, 0, 0), TimeSpan.FromSeconds(15));
     private static readonly Cli Codex = new("codex", null, "Codex CLI", null, TimeSpan.Zero);
+
+    /// <summary>
+    /// The host's own table of what each provider runs (PROFILE.md §9): the probes take binaries from here, never
+    /// from the scripts. Tests check that the scripts' metadata agrees.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, Cli> Clis = new Dictionary<string, Cli>(StringComparer.Ordinal)
+    {
+        ["antigravity"] = Agy,
+        ["claude"] = Claude,
+        ["codex"] = Codex,
+        ["grok"] = Grok,
+    };
 
     private const string ClaudeProbeDirectoryName = "ClaudeProbe";
     private const string ClaudeProbeSettings = """{"remoteControlAtStartup":false,"disableAllHooks":true}""";
@@ -37,14 +44,31 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
     /// <summary>The probes, as implementations of the profile's effectful host functions.</summary>
     public IReadOnlyDictionary<string, ScriptImplementation> Functions() => new Dictionary<string, ScriptImplementation>(StringComparer.Ordinal)
     {
-        ["grok-version"] = _ => Version(Grok),
-        ["grok-usage"] = _ => GrokUsage(),
-        ["agy-version"] = _ => Version(Agy),
-        ["agy-usage"] = _ => AgyUsage(),
-        ["claude-version"] = _ => Version(Claude),
-        ["claude-auth-status"] = _ => ClaudeAuthStatus(),
-        ["claude-usage"] = _ => ClaudeUsage(),
-        ["codex-usage"] = _ => CodexUsage(),
+        ["grok-version"] = Probe(() => Version(Grok)),
+        ["grok-usage"] = Probe(GrokUsage),
+        ["agy-version"] = Probe(() => Version(Agy)),
+        ["agy-usage"] = Probe(AgyUsage),
+        ["claude-version"] = Probe(() => Version(Claude)),
+        ["claude-auth-status"] = Probe(ClaudeAuthStatus),
+        ["claude-usage"] = Probe(ClaudeUsage),
+        ["codex-usage"] = Probe(CodexUsage),
+    };
+
+    /// <summary>
+    /// A probe as a host function. Its own failures are already script errors; anything else it runs into
+    /// (a file it cannot write, a directory it cannot create) becomes a <c>general</c> error, which scripts
+    /// can catch, instead of escaping the language.
+    /// </summary>
+    private static ScriptImplementation Probe(Func<object?> body) => _ =>
+    {
+        try
+        {
+            return body();
+        }
+        catch (Exception ex) when (ex is not ScriptError and not OperationCanceledException)
+        {
+            throw new ScriptError("general", ex.Message);
+        }
     };
 
     /// <summary>Removes what the fetch left behind: the agy temp directory and Claude's probe transcripts.</summary>
@@ -128,10 +152,10 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
         {
             throw new ScriptError("timeout", $"{Path.GetFileNameWithoutExtension(executable)} timed out after {timeout.TotalSeconds:0}s.");
         }
-        catch (UsageProviderException ex)
+        catch (CliStartException ex)
         {
-            var reason = ex.InnerException is Win32Exception win32 ? win32.Message : ex.Message;
-            throw new ScriptError("general", $"Failed to start {Path.GetFileName(executable)}: {reason}");
+            // The file name of what was started: cmd.exe for a batch file, which says nothing to the user.
+            throw new ScriptError("general", $"Failed to start {Path.GetFileName(executable)}: {ex.Reason}");
         }
 
         return new ScriptMap(
@@ -290,7 +314,7 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
     {
         var executable = Locate(Codex);
         // Read-only sandbox and no approvals: the server is only used for account queries.
-        var rpc = ScriptRpcClient.Start(
+        var rpc = JsonRpcClient.Start(
             executable, ["-s", "read-only", "-a", "never", "app-server"], "codex app-server", Context(Codex).Environment);
         using var kill = cancellationToken.Register(rpc.Kill);
         try
@@ -335,193 +359,4 @@ public sealed partial class WindowsProbeSession(CancellationToken cancellationTo
             ]));
         }
     }
-}
-
-/// <summary>A newline-delimited JSON-RPC 2.0 client whose results keep JSON object order (PROFILE.md §5.6).</summary>
-internal sealed class ScriptRpcClient
-{
-    private readonly Process _process;
-    private readonly string _label;
-    private readonly Channel<string> _lines = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly StringBuilder _stderr = new();
-    private int _nextId;
-
-    private ScriptRpcClient(Process process, string label)
-    {
-        _process = process;
-        _label = label;
-    }
-
-    public static ScriptRpcClient Start(string executable, IReadOnlyList<string> arguments, string label, IReadOnlyDictionary<string, string?> environment)
-    {
-        var process = new Process { StartInfo = CliProcess.CreateStartInfo(executable, arguments, null, environment) };
-        var client = new ScriptRpcClient(process, label);
-        process.ErrorDataReceived += (_, e) =>
-        {
-            if (e.Data is null)
-            {
-                return;
-            }
-
-            lock (client._stderr)
-            {
-                if (client._stderr.Length < 16 * 1024)
-                {
-                    client._stderr.Append(e.Data).Append('\n');
-                }
-            }
-        };
-
-        try
-        {
-            process.Start();
-        }
-        catch (Win32Exception ex)
-        {
-            process.Dispose();
-            throw new ScriptError("general", $"Failed to start {Path.GetFileName(executable)}: {ex.Message}");
-        }
-
-        process.BeginErrorReadLine();
-        _ = Task.Run(client.PumpAsync);
-        return client;
-    }
-
-    /// <summary>Reads standard output into the line channel until it ends.</summary>
-    private async Task PumpAsync()
-    {
-        try
-        {
-            while (await _process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
-            {
-                _lines.Writer.TryWrite(line);
-            }
-        }
-        catch (Exception)
-        {
-            // The process was killed or its pipe closed; either way there is no more output.
-        }
-        finally
-        {
-            _lines.Writer.TryComplete();
-        }
-    }
-
-    public void Notify(string method) =>
-        Write(new ScriptMap([KeyValuePair.Create<string, object?>("jsonrpc", "2.0"), KeyValuePair.Create<string, object?>("method", method)]));
-
-    public object? Request(string method, object? parameters, TimeSpan timeout, CancellationToken cancellationToken)
-    {
-        var id = ++_nextId;
-        var message = new ScriptMap(
-        [
-            KeyValuePair.Create<string, object?>("jsonrpc", "2.0"),
-            KeyValuePair.Create<string, object?>("id", (double)id),
-            KeyValuePair.Create<string, object?>("method", method),
-        ]);
-        if (parameters is not null)
-        {
-            message = message.With("params", parameters);
-        }
-
-        Write(message);
-        using var timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeoutSource.CancelAfter(timeout);
-        try
-        {
-            return ReadResponseAsync(id, method, timeoutSource.Token).GetAwaiter().GetResult();
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            throw new ScriptError("timeout", $"{_label} did not answer {method} within {timeout.TotalSeconds:0}s.");
-        }
-    }
-
-    private async Task<object?> ReadResponseAsync(int id, string method, CancellationToken cancellationToken)
-    {
-        while (true)
-        {
-            string line;
-            try
-            {
-                line = await _lines.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
-            }
-            catch (ChannelClosedException)
-            {
-                var detail = CliProcess.FirstLine(LastStderrLine());
-                throw new ScriptError("general", detail is null ? $"{_label} exited unexpectedly." : $"{_label} exited: {detail}");
-            }
-
-            // Skip non-JSON output, notifications, server-initiated requests and responses to other requests.
-            ScriptMap? response;
-            try
-            {
-                response = ScriptJson.Parse(line) as ScriptMap;
-            }
-            catch (ScriptError)
-            {
-                continue;
-            }
-
-            if (response is null || response["id"] is not double responseId || responseId != id || response.ContainsKey("method"))
-            {
-                continue;
-            }
-
-            if (response["error"] is ScriptMap details)
-            {
-                var detail = details["message"] as string ?? ScriptJson.Encode(details);
-                throw new ScriptError("rpc", $"{method}: {detail}");
-            }
-
-            return response["result"];
-        }
-    }
-
-    private void Write(ScriptMap message)
-    {
-        try
-        {
-            var input = _process.StandardInput;
-            input.Write(ScriptJson.Encode(message));
-            input.Write('\n');
-            input.Flush();
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
-        {
-            throw new ScriptError("general", $"{_label} connection failed: {ex.Message}");
-        }
-    }
-
-    private string LastStderrLine()
-    {
-        string text;
-        lock (_stderr)
-        {
-            text = _stderr.ToString();
-        }
-
-        // The most recent ERROR line is usually the most useful one.
-        var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return lines.LastOrDefault(l => l.Contains("ERROR", StringComparison.Ordinal)) ?? lines.LastOrDefault() ?? string.Empty;
-    }
-
-    /// <summary>Closing stdin asks the server to shut down; give it a moment before killing it.</summary>
-    public void Close()
-    {
-        try
-        {
-            _process.StandardInput.Close();
-            _process.WaitForExit(TimeSpan.FromSeconds(2));
-        }
-        catch (Exception)
-        {
-            // Fall through to a forced kill.
-        }
-
-        Kill();
-        _process.Dispose();
-    }
-
-    public void Kill() => CliProcess.KillTree(_process);
 }

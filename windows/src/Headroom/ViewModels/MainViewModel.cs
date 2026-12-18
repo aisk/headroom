@@ -53,7 +53,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string NoProvidersText => Providers.Any(p => p.State.IsInstalled && !p.State.IsEnabled)
         ? "All installed tools are turned off. Right-click the tray icon and choose Settings to show them."
-        : "No supported CLI found. Install Antigravity (agy), Claude Code, Codex, or Grok and sign in.";
+        : $"No supported CLI found. Install one of these and sign in: {string.Join(", ", Providers.Select(p => p.State.Provider.DisplayName))}.";
 
     public void RefreshTexts()
     {

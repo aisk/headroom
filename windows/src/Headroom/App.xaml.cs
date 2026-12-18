@@ -1,4 +1,4 @@
-using Headroom.Core.Providers.Scripted;
+using Headroom.Core.Providers;
 using Headroom.Core.Settings;
 using Headroom.Core.Usage;
 using Headroom.Flyout;
@@ -49,13 +49,8 @@ public partial class App : Application
         }
 
         _settings = _settingsStore.Load();
-        _monitor = new UsageMonitor((IUsageProvider[])
-        [
-            ScriptProvider("antigravity", "Antigravity"),
-            ScriptProvider("claude", "Claude"),
-            ScriptProvider("codex", "Codex"),
-            ScriptProvider("grok", "Grok"),
-        ]);
+        // One provider per bundled script (core/providers/<id>.xml).
+        _monitor = new UsageMonitor(ProviderCatalog.LoadBundled());
         _viewModel = new MainViewModel(_monitor, DispatcherQueue.GetForCurrentThread());
         ApplySettings();
 
@@ -77,21 +72,6 @@ public partial class App : Application
         if (!AutoStart.IsStartupLaunch())
         {
             DispatcherQueue.GetForCurrentThread().TryEnqueue(DispatcherQueuePriority.Low, () => GetFlyout().ShowAt(_tray.GetIconRect()));
-        }
-    }
-
-    /// <summary>A provider implemented by a bundled script (<c>core/providers/&lt;id&gt;.xml</c>).</summary>
-    private static IUsageProvider ScriptProvider(string id, string displayName)
-    {
-        try
-        {
-            return ScriptCatalog.LoadBundled(id);
-        }
-        catch (Exception ex)
-        {
-            // A broken bundle is a build bug; show it in the panel rather than hiding the tool.
-            System.Diagnostics.Debug.WriteLine($"Headroom: could not load the {id} script: {ex}");
-            return new UnavailableUsageProvider(id, displayName, $"Headroom could not load its {displayName} script.");
         }
     }
 
@@ -155,7 +135,11 @@ public partial class App : Application
             _settingsWindow.SettingsChanged += (_, _) =>
             {
                 ApplySettings();
-                _settingsStore.Save(_settings);
+                if (!_settingsStore.Save(_settings))
+                {
+                    // The settings still apply until Headroom quits; they are written again on the next change.
+                    System.Diagnostics.Debug.WriteLine($"Headroom: could not save the settings to {_settingsStore.Path}.");
+                }
             };
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }

@@ -1,6 +1,6 @@
 using Headroom.Core.Usage;
 
-namespace Headroom.Core.Providers.Scripted;
+namespace Headroom.Core.Providers;
 
 /// <summary>Stands in for a provider whose script could not be loaded, so the panel shows why instead of hiding it.</summary>
 public sealed class UnavailableUsageProvider(string id, string displayName, string message) : IUsageProvider

@@ -11,7 +11,6 @@
     <!-- The runtime follows the platform being built (each platform of an MSIX bundle in turn), else this machine. -->
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and ('$(Platform)' == 'x86' or '$(Platform)' == 'x64' or '$(Platform)' == 'ARM64')">win-$(Platform.ToLowerInvariant())</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString().ToLowerInvariant())</RuntimeIdentifier>
-    <PublishProfile Condition="Exists('Properties\PublishProfiles\win-$(Platform).pubxml')">win-$(Platform).pubxml</PublishProfile>
     <UseWinUI>true</UseWinUI>
     <WinUISDKReferences>false</WinUISDKReferences>
     <!-- Unpackaged by default so it can be run straight from the build output; pass -p:Packaged=true
@@ -26,8 +25,6 @@
     <!-- CsWinRT reads Windows metadata only to resolve type references; by default it wants the Windows
          SDK matching TargetPlatformVersion installed. "sdk" takes the newest one installed instead. -->
     <CsWinRTWindowsMetadata>sdk</CsWinRTWindowsMetadata>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
   </PropertyGroup>
 
   <ItemGroup>
@@ -67,7 +64,7 @@
   <!-- Publish Properties: Release publishes are compiled with Native AOT (which also trims), so the
        package carries no CoreCLR runtime or JIT. -->
   <PropertyGroup Condition="'$(Configuration)' != 'Debug'">
-    <!-- Set here rather than only in the (git-ignored) publish profiles, so CI builds the same package. -->
+    <!-- Set here, not in publish profiles, so local and CI builds make the same package. -->
     <SelfContained>true</SelfContained>
     <PublishAot>true</PublishAot>
   </PropertyGroup>

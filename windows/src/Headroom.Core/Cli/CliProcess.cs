@@ -1,13 +1,9 @@
 using System.Diagnostics;
 using System.Text;
-using Headroom.Core.Usage;
 
 namespace Headroom.Core.Cli;
 
 public sealed record CliResult(int ExitCode, string StandardOutput, string StandardError);
-
-/// <summary>A CLI process outlived its timeout and was killed.</summary>
-public sealed class CliTimeoutException(string message) : UsageProviderException(message);
 
 /// <summary>
 /// Launches CLI tools hidden, with stdin closed, and with bounded runtime.
@@ -74,6 +70,10 @@ public static class CliProcess
         return info;
     }
 
+    /// <summary>
+    /// Runs a process to its end, then kills what is left of its tree. Throws <see cref="CliStartException"/>
+    /// and <see cref="CliTimeoutException"/>; a cancelled token throws <see cref="OperationCanceledException"/>.
+    /// </summary>
     public static async Task<CliResult> RunAsync(ProcessStartInfo info, TimeSpan timeout, CancellationToken cancellationToken)
     {
         using var process = new Process { StartInfo = info };
@@ -81,12 +81,12 @@ public static class CliProcess
         {
             if (!process.Start())
             {
-                throw new UsageProviderException($"Failed to start {Path.GetFileName(info.FileName)}.");
+                throw new CliStartException(Path.GetFileName(info.FileName), "no process was started.");
             }
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
-            throw new UsageProviderException($"Failed to start {Path.GetFileName(info.FileName)}: {ex.Message}", ex);
+            throw new CliStartException(Path.GetFileName(info.FileName), ex.Message, ex);
         }
 
         // Closing stdin makes interactive CLIs behave as non-interactive and never wait for input.
@@ -105,7 +105,7 @@ public static class CliProcess
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            throw new CliTimeoutException($"{Path.GetFileNameWithoutExtension(info.FileName)} timed out after {timeout.TotalSeconds:0}s.");
+            throw new CliTimeoutException(timeout);
         }
         finally
         {

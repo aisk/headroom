@@ -1,8 +1,9 @@
 using System.Globalization;
 
-namespace Headroom.ViewModels;
+namespace Headroom.Core.Usage;
 
-internal static class Formatting
+/// <summary>How the panel words times: countdowns to resets and the age of the data.</summary>
+public static class UsageFormatting
 {
     public static string Relative(TimeSpan span)
     {
