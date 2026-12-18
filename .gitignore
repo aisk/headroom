@@ -1,0 +1,7 @@
+# Platform-specific rules live in each frontend's own .gitignore.
+
+# macOS
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json

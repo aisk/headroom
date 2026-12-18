@@ -65,6 +65,6 @@ dotnet msbuild src/Headroom -restore -p:Configuration=Release -p:Platform=x64 -p
 
 ## License
 
-Headroom is licensed under the [GNU General Public License v3.0](LICENSE).
+Headroom is licensed under the [GNU General Public License v3.0](../LICENSE).
 
 Headroom is not affiliated with Google, Anthropic, OpenAI, or xAI. Product names are used only to identify the CLIs it works with.
