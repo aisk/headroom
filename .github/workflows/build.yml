@@ -46,7 +46,8 @@ jobs:
       matrix:
         # The oldest supported Python, and a current one on both platforms the CLI supports.
         include:
-          - { os: ubuntu-latest, python: "3.9" }
+          # The oldest Python the CLI supports; setup-python has no 3.9 for Ubuntu 26.04.
+          - { os: ubuntu-24.04, python: "3.9" }
           - { os: ubuntu-latest, python: "3.13" }
           - { os: macos-15, python: "3.13" }
     runs-on: ${{ matrix.os }}
