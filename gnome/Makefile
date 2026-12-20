@@ -1,5 +1,5 @@
 # make test      runs the tests with gjs
-# make zip       builds build/<uuid>.shell-extension.zip, as extensions.gnome.org and gnome-extensions take it
+# make zip       builds build/<uuid>.shell-extension.zip, as gnome-extensions takes it
 # make install   installs the zip for the current user (log out and in, or restart the shell, to load it)
 #
 # VERSION=1.2.3 make zip sets the version name shown in the Extensions app.
