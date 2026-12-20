@@ -20,6 +20,7 @@ OUTPUT = HERE.parent / "screenshot.png"
 SCREENSHOTS = [
     ("macos.png", 113),
     ("windows.png", 61),
+    ("gnome.png", 132),
 ]
 
 PADDING = 80

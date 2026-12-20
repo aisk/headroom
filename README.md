@@ -4,7 +4,7 @@ Headroom shows how much quota you have left in your AI coding CLIs: **Antigravit
 
 It never talks to vendor servers itself and never reads your credentials: it asks the CLIs you have already signed in for their usage, the same way you would by hand.
 
-![Headroom on macOS and Windows](docs/screenshot.png)
+![Headroom on macOS, Windows and GNOME](docs/screenshot.png)
 
 ## Frontends
 
