@@ -1,12 +1,12 @@
 # Headroom profile `headroom/1`
 
-Headroom embeds [Headroom Script](../lang/SPEC.md) to describe **providers**: the code that asks an AI CLI for its usage and turns the answer into a usage snapshot. Each frontend (C# on Windows, Swift on macOS, Python for the CLI) runs the same scripts with its own interpreter and its own implementation of the host functions below.
+Headroom embeds [Headroom Script](../lang/SPEC.md) to describe **providers**: the code that asks an AI CLI for its usage and turns the answer into a usage snapshot. Each frontend (C# on Windows, Swift on macOS, JavaScript in GNOME Shell, Python for the CLI) runs the same scripts with its own interpreter and its own implementation of the host functions below.
 
 Scripts cannot start processes, read the environment or touch files. Everything that talks to a CLI is a **probe**: an effectful host function, compiled into each frontend, that runs fixed commands with fixed arguments and settings and returns their raw output (§5). Scripts only decide what that output means. Changing a script can therefore make Headroom show wrong numbers, but never run a different command, send a prompt, or change the user's settings.
 
 ## 1. Loading
 
-Release builds load the prelude and the providers **only from inside the shipped program**: the signed bundle's resources on macOS (`Contents/Resources/core`), resources embedded in the assembly on Windows, the files inside the zipapp archive for the CLI. They never read scripts from the working directory, the data directory, or a path given by an environment variable. Debug builds (for the CLI: running from a source checkout) may additionally honour `HEADROOM_CORE_DIR`, a folder laid out like this one (`prelude.xml`, `providers/*.xml`). Tests load from the repository.
+Release builds load the prelude and the providers **only from inside the shipped program**: the signed bundle's resources on macOS (`Contents/Resources/core`), resources embedded in the assembly on Windows, the extension's own folder (`core/`) in GNOME Shell, the files inside the zipapp archive for the CLI. They never read scripts from the working directory, the data directory, or a path given by an environment variable. Debug builds (for the CLI: running from a source checkout) may additionally honour `HEADROOM_CORE_DIR`, a folder laid out like this one (`prelude.xml`, `providers/*.xml`). Tests load from the repository.
 
 The engine is created with the profile `headroom/1`, the host functions of §5 are registered, and `prelude.xml` is loaded as the only prelude.
 

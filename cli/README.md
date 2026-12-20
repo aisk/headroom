@@ -1,6 +1,6 @@
 # Headroom CLI
 
-A command line frontend that prints the same usage report as the Windows and macOS apps:
+A command line frontend that prints the same usage report as the Windows and macOS apps and the GNOME Shell extension:
 
 ```
 $ headroom

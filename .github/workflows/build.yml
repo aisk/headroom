@@ -1,6 +1,6 @@
 # Tests every frontend on each push and pull request. A tag vX.Y.Z also builds the macOS DMG, the command
-# line zipapp and the Microsoft Store upload package and publishes them as a GitHub release; running the
-# workflow by hand builds the packages without releasing them.
+# line zipapp, the GNOME Shell extension and the Microsoft Store upload package and publishes them as a
+# GitHub release; running the workflow by hand builds the packages without releasing them.
 name: Build
 
 on:
@@ -95,6 +95,29 @@ jobs:
           path: dist/*.pyz
           if-no-files-found: error
 
+  gnome:
+    needs: version
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gnome
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install gjs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gjs libglib2.0-bin
+      - name: Test
+        run: make test
+      - name: Check the settings schema
+        run: glib-compile-schemas --strict --dry-run schemas
+      - name: Build the extension
+        run: VERSION="${{ needs.version.outputs.version }}" make zip
+      - uses: actions/upload-artifact@v4
+        if: env.PACKAGE == 'true'
+        with:
+          name: gnome
+          path: gnome/build/*.shell-extension.zip
+          if-no-files-found: error
+
   macos:
     needs: version
     runs-on: macos-15
@@ -167,7 +190,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [version, cli, macos, windows]
+    needs: [version, cli, gnome, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write

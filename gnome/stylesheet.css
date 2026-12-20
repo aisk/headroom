@@ -1,0 +1,87 @@
+/* The panel icon: one bar per tool. A bar at 10% or less is drawn in the critical color. */
+.headroom-icon {
+    width: 16px;
+    height: 16px;
+    -headroom-critical-color: #ff7b63;
+}
+
+.headroom-panel {
+    spacing: 10px;
+    padding: 8px 12px 12px 12px;
+}
+
+.headroom-header {
+    spacing: 4px;
+}
+
+.headroom-title {
+    font-weight: bold;
+}
+
+.headroom-cards {
+    spacing: 8px;
+}
+
+.headroom-card {
+    width: 22em;
+    spacing: 8px;
+    padding: 12px;
+    border-radius: 10px;
+    background-color: rgba(128, 128, 128, 0.14);
+}
+
+.headroom-card-header {
+    spacing: 8px;
+}
+
+.headroom-provider {
+    font-weight: bold;
+}
+
+.headroom-dim {
+    font-size: 0.9em;
+    opacity: 0.65;
+}
+
+.headroom-window {
+    spacing: 4px;
+}
+
+.headroom-window-title,
+.headroom-window-left {
+    font-size: 0.9em;
+}
+
+.headroom-window-left {
+    font-feature-settings: "tnum";
+}
+
+/* A slim meter: the fill is drawn in the text color. */
+.headroom-bar {
+    height: 6px;
+    -headroom-track-color: rgba(128, 128, 128, 0.35);
+    color: -st-accent-color;
+}
+
+.headroom-bar-warning {
+    color: #ff7800;
+}
+
+.headroom-bar-low {
+    color: #ff5a4d;
+}
+
+.headroom-reset {
+    font-size: 0.8em;
+    opacity: 0.55;
+}
+
+.headroom-error {
+    font-size: 0.9em;
+    color: #ff7b63;
+}
+
+.headroom-empty {
+    width: 22em;
+    opacity: 0.7;
+}

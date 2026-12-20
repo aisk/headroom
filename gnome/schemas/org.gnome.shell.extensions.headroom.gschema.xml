@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.gnome.shell.extensions.headroom.AccountDisplay">
+    <value value="0" nick="full"/>
+    <value value="1" nick="masked"/>
+    <value value="2" nick="hidden"/>
+  </enum>
+  <schema id="org.gnome.shell.extensions.headroom" path="/org/gnome/shell/extensions/headroom/">
+    <key name="disabled-providers" type="as">
+      <default>[]</default>
+      <summary>Tools that are turned off</summary>
+      <description>Ids of the providers that are hidden and never polled.</description>
+    </key>
+    <key name="refresh-interval-minutes" type="i">
+      <range min="0" max="1440"/>
+      <default>5</default>
+      <summary>Minutes between automatic refreshes</summary>
+      <description>0 turns automatic refresh off.</description>
+    </key>
+    <key name="refresh-on-open" type="b">
+      <default>true</default>
+      <summary>Refresh when the panel is opened</summary>
+      <description>Refresh data older than two minutes when the panel is opened.</description>
+    </key>
+    <key name="account-display" enum="org.gnome.shell.extensions.headroom.AccountDisplay">
+      <default>'full'</default>
+      <summary>How the signed-in account is shown</summary>
+      <description>In full, with most characters hidden, or not at all.</description>
+    </key>
+  </schema>
+</schemalist>

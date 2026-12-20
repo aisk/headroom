@@ -1,0 +1,9 @@
+{
+  "uuid": "headroom@aisk.github.io",
+  "name": "Headroom",
+  "description": "Shows how much quota you have left in your AI coding CLIs: Antigravity, Claude Code, Codex and Grok.\n\nHeadroom never talks to vendor servers itself and never reads your credentials. It asks the CLIs you have already signed in for their usage, with commands that send no prompts and spend no tokens. Tools whose CLI is not installed are hidden.",
+  "shell-version": ["47", "48", "49", "50", "51"],
+  "url": "https://github.com/aisk/headroom",
+  "settings-schema": "org.gnome.shell.extensions.headroom",
+  "version-name": "0.0.0"
+}

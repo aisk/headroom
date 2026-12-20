@@ -12,6 +12,7 @@ It never talks to vendor servers itself and never reads your credentials: it ask
 | --- | --- | --- |
 | [`windows/`](windows) | Windows tray app (C#, WinUI 3) | Microsoft Store |
 | [`macos/`](macos) | macOS menu bar app (Swift, SwiftUI) | DMG releases |
+| [`gnome/`](gnome) | GNOME Shell extension (JavaScript) | Build from source |
 | [`cli/`](cli) | Command line for macOS and Linux (Python, one-file zipapp) | Build from source |
 
 Each folder builds on its own; see its README.
